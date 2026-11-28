@@ -7,6 +7,7 @@ from aarbot.bot import AARBot
 from aarbot.config import Config
 from aarbot.db import Database
 
+GUILD_ID = 700
 FORUM_ID = 100
 MANAGER_ROLE_ID = 555
 
@@ -26,8 +27,6 @@ def db(tmp_path):
 def config():
     return Config(
         discord_token="test-token",
-        forum_channel_id=FORUM_ID,
-        manager_role_id=MANAGER_ROLE_ID,
         openrouter_api_key="test-key",
         openrouter_model="test/model",
         openrouter_base_url="http://127.0.0.1:9",  # nothing listens here
@@ -36,21 +35,31 @@ def config():
 
 @pytest.fixture
 def bot(config, db):
+    """A bot already set up on one server."""
+    db.save_settings(GUILD_ID, FORUM_ID, manager_role_id=MANAGER_ROLE_ID)
     return AARBot(config, db)
 
 
-def make_thread(thread_id=1, parent_id=FORUM_ID, name="OP Test"):
+def make_thread(thread_id=1, parent_id=FORUM_ID, name="OP Test", guild_id=GUILD_ID):
     thread = MagicMock(spec=discord.Thread)
     thread.id = thread_id
+    thread.guild = MagicMock(spec=discord.Guild)
+    thread.guild.id = guild_id
     thread.parent_id = parent_id
     thread.name = name
     thread.send = AsyncMock()
     return thread
 
 
-def make_interaction(channel, user_id=10, name="Player", admin=False, roles=()):
+def make_interaction(
+    channel, user_id=10, name="Player", admin=False, roles=(), guild_id=GUILD_ID
+):
     interaction = MagicMock(spec=discord.Interaction)
     interaction.channel = channel
+    interaction.guild_id = guild_id
+    interaction.guild = MagicMock(spec=discord.Guild)
+    interaction.guild.id = guild_id
+    interaction.guild.me = MagicMock(spec=discord.Member)
     interaction.permissions = discord.Permissions(administrator=admin)
     user = MagicMock(spec=discord.Member)
     user.id = user_id

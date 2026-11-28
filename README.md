@@ -1,9 +1,12 @@
 # DiscordAARBot
 
 A small Discord bot that collects After Action Reviews for Arma 3 missions. Each
-post in one forum channel is one mission. Players rate it in a popup form, and a
+post in a forum channel is one mission. Players rate it in a popup form, and a
 manager closes it to publish a report in the same post. Everything players see is
 in Czech.
+
+One running bot can serve several Discord servers. Each server's admins choose
+their own forum and roles inside Discord.
 
 ## How it works
 
@@ -30,6 +33,9 @@ in Czech.
 | `/aar` | Everyone | Opens the rating form |
 | `/aar-summary` | Admins, manager role | Closes the mission and posts the report |
 | `/aar-reopen` | Admins, manager role | Accepts submissions again; nothing is deleted |
+| `/aar-setup` | Admins | Sets this server's forum and roles |
+| `/aar-settings` | Admins | Shows this server's settings |
+| `/aar-reset` | Admins | Removes this server's settings; ratings are kept |
 
 The **overall score** is the average of design, enemies and tempo. Performance
 depends largely on hardware and server, so it is shown separately.
@@ -41,7 +47,8 @@ depends largely on hardware and server, so it is shown separately.
 - Comments are published with the author's name.
 - Only comment texts are sent to OpenRouter: no names, IDs or ratings. A name
   typed inside a comment is sent as written.
-- Whoever can read the database file can see everyone's ratings.
+- Whoever can read the database file can see everyone's ratings, on every server
+  the bot serves.
 
 ## Setup
 
@@ -54,13 +61,15 @@ You need Python 3.11 or newer.
 2. On the **Bot** page, press **Reset Token** and copy the token. Treat it like a
    password; if it leaks, reset it.
 3. Leave all three **Privileged Gateway Intents** off. The bot does not need them.
-4. Optional: to stop others from adding your bot, set the install link to *None*
-   on the **Installation** page, then turn off **Public Bot** on the **Bot** page.
+4. Recommended: so that only you can add the bot to servers, set the install link
+   to *None* on the **Installation** page, then turn off **Public Bot** on the
+   **Bot** page. With it on, anyone can add the bot, and their reports use your
+   OpenRouter credit.
 
 ### 2. Invite the bot
 
 Copy the **Application ID** from the **General Information** page into this link
-and open it:
+and open it. Repeat for each server you want the bot in:
 
 ```
 https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=274877989888
@@ -80,30 +89,41 @@ https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applicat
 
 If the forum is private, also allow the bot's role in the channel's permissions.
 
-### 3. Configure the forum channel
+### 3. Set up each server
 
-1. Create a forum channel, or use your existing feedback forum.
-2. In Discord, turn on **User Settings → Advanced → Developer Mode**.
-3. Right-click the forum channel, choose **Copy Channel ID**: this is
-   `AAR_FORUM_CHANNEL_ID`.
-4. Optional: right-click a role under **Server Settings → Roles** and copy its ID
-   for `AAR_MANAGER_ROLE_ID` (for example your mission makers) or
-   `AAR_PING_ROLE_ID`.
+Once the bot is running (step 6 or the deployment sections below), an admin of
+each server runs:
 
-For the ping to notify people, the ping role must be mentionable (a setting on
-the role), or the bot needs the **Mention @everyone, @here, and All Roles**
-permission in the forum.
+```
+/aar-setup forum:#feedback manager:@Mission-makers ping:@Players
+```
+
+| Option | Required | Meaning |
+|---|---|---|
+| `forum` | yes | Forum channel where each post is one mission |
+| `manager` | no | Role allowed to use `/aar-summary` and `/aar-reopen`; admins always can |
+| `ping` | no | Role pinged when a new mission post appears |
+
+Running `/aar-setup` again replaces all three settings, so a role you leave out is
+removed. The reply warns you if the bot lacks a permission in the forum. For the
+ping to notify people, the role must be mentionable (a setting on the role), or
+the bot needs the **Mention @everyone, @here, and All Roles** permission in the
+forum.
+
+Until a server is set up, the bot adds no buttons there and its commands ask for
+`/aar-setup`.
 
 ### 4. Slash command permissions
 
 Members need the **Use Application Commands** permission in the forum to run
 `/aar`.
 
-The two management commands check for the administrator permission or the manager
-role every time, so nothing more is required. They still appear in everyone's
-command list. To hide them, go to **Server Settings → Integrations**, select the
-bot, and limit `/aar-summary` and `/aar-reopen` to the roles you want. This only
-narrows access: a user must pass both Discord's setting and the bot's own check.
+`/aar-setup`, `/aar-settings` and `/aar-reset` are shown only to administrators.
+`/aar-summary` and `/aar-reopen` check for the administrator permission or the
+manager role every time, so nothing more is required. They still appear in
+everyone's command list. To hide them, go to **Server Settings → Integrations**,
+select the bot, and limit them to the roles you want. This only narrows access: a
+user must pass both Discord's setting and the bot's own check.
 
 ### 5. Get an OpenRouter key and pick a model
 
@@ -152,17 +172,17 @@ cp .env.example .env    # then fill it in
 .venv/bin/python -m aarbot
 ```
 
-A successful start logs `Synced 3 slash commands` and `Logged in as ...`. If the
-commands do not show up, restart your Discord app.
+A successful start logs `Synced 6 slash commands` and `Logged in as ...`. Then
+run `/aar-setup` in Discord (step 3). If the commands do not show up, restart your
+Discord app.
 
-### Settings
+### Environment variables
+
+These apply to the whole bot. Channels and roles are set with `/aar-setup`.
 
 | Variable | Required | Default |
 |---|---|---|
 | `DISCORD_TOKEN` | yes | |
-| `AAR_FORUM_CHANNEL_ID` | yes | |
-| `AAR_MANAGER_ROLE_ID` | no | admins only |
-| `AAR_PING_ROLE_ID` | no | no ping |
 | `OPENROUTER_API_KEY` | for AI | |
 | `OPENROUTER_MODEL` | for AI | |
 | `OPENROUTER_BASE_URL` | no | `https://openrouter.ai/api/v1` |
@@ -237,15 +257,12 @@ services.aarbot = {
   enable = true;
   environmentFile = "/etc/aarbot/secrets.env";
   settings = {
-    AAR_FORUM_CHANNEL_ID = "123456789012345678";
-    AAR_MANAGER_ROLE_ID = "123456789012345678"; # optional
-    AAR_PING_ROLE_ID = "123456789012345678"; # optional
     OPENROUTER_MODEL = "vendor/model-name";
   };
 };
 ```
 
-Write IDs as strings, then apply the configuration:
+Apply the configuration, then run `/aar-setup` in each Discord server:
 
 ```bash
 sudo nixos-rebuild switch    # with flakes: --flake .#myhost
@@ -316,10 +333,20 @@ To update: copy in the new code, reinstall the requirements, and run
 directory, or run `sqlite3 data/aar.sqlite3 ".backup backup.sqlite3"` while it
 runs.
 
+## Upgrading from the single-server version
+
+`AAR_FORUM_CHANNEL_ID`, `AAR_MANAGER_ROLE_ID` and `AAR_PING_ROLE_ID` are no longer
+read; remove them from `.env` or your Nix settings. After updating, run
+`/aar-setup` in your server. The database upgrades itself on start and keeps all
+missions and ratings. The bot also removes the commands the old version
+registered.
+
 ## Behaviour worth knowing
 
-- The button is added only to posts created while the bot is running. In older
-  posts, or after downtime, players can use `/aar`.
+- The button is added only to posts created while the bot is running and the
+  server is set up. In older posts, or after downtime, players can use `/aar`.
+- After a server switches to another forum, posts in the old one no longer accept
+  ratings or summaries. Switching back restores them.
 - A form that is open while the bot restarts cannot be submitted; open it again.
   Saved submissions and the buttons survive restarts.
 - If the report cannot be posted or the bot stops midway, the mission stays
@@ -335,7 +362,7 @@ runs.
 ```
 aarbot/
   __main__.py     startup and logging
-  config.py       environment variables
+  config.py       environment variables (operator settings)
   db.py           SQLite schema and queries
   ratings.py      categories and statistics
   openrouter.py   AI analysis

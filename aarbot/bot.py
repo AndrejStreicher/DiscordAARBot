@@ -17,6 +17,14 @@ log = logging.getLogger(__name__)
 PROMPT_RETRY_DELAYS = (1, 3, 10, 30)
 _STARTER_MESSAGE_MISSING = 40058
 
+# Permissions the bot needs in the forum: (discord.py flag, name shown in Discord).
+REQUIRED_PERMISSIONS = (
+    ("view_channel", "View Channel"),
+    ("send_messages_in_threads", "Send Messages in Threads"),
+    ("embed_links", "Embed Links"),
+    ("read_message_history", "Read Message History"),
+)
+
 
 class AARBot(discord.Client):
     def __init__(self, config: Config, db: Database):
@@ -26,10 +34,16 @@ class AARBot(discord.Client):
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.config = config
         self.db = db
-        self.tree = app_commands.CommandTree(self)
+        # The commands exist only inside servers, never in direct messages.
+        self.tree = app_commands.CommandTree(
+            self,
+            allowed_contexts=app_commands.AppCommandContext(guild=True),
+            allowed_installs=app_commands.AppInstallationType(guild=True),
+        )
         # Threads whose report is being built right now. Empty after a restart,
         # so an interrupted summary can simply be run again.
         self._summarizing: set[int] = set()
+        self._removed_server_commands = False
         self._register_commands()
 
     def _register_commands(self) -> None:
@@ -39,6 +53,14 @@ class AARBot(discord.Client):
             ("aar-reopen", texts.CMD_REOPEN, self.reopen_mission),
         ):
             self.tree.add_command(self._command(name, description, callback))
+        for name, description, callback in (
+            ("aar-settings", texts.CMD_SETTINGS, self.show_settings),
+            ("aar-reset", texts.CMD_RESET, self.reset_settings),
+        ):
+            command = self._command(name, description, callback)
+            command.default_permissions = discord.Permissions(administrator=True)
+            self.tree.add_command(command)
+        self.tree.add_command(self._setup_command())
         self.tree.error(self._on_command_error)
 
     @staticmethod
@@ -48,47 +70,75 @@ class AARBot(discord.Client):
 
         return app_commands.Command(name=name, description=description, callback=run)
 
+    def _setup_command(self) -> app_commands.Command:
+        @app_commands.describe(
+            forum=texts.OPTION_FORUM, manager=texts.OPTION_MANAGER, ping=texts.OPTION_PING
+        )
+        @app_commands.default_permissions(administrator=True)
+        async def run(
+            interaction: discord.Interaction,
+            forum: discord.ForumChannel,
+            manager: discord.Role | None = None,
+            ping: discord.Role | None = None,
+        ) -> None:
+            await self.configure(interaction, forum, manager, ping)
+
+        return app_commands.Command(name="aar-setup", description=texts.CMD_SETUP, callback=run)
+
     async def setup_hook(self) -> None:
         self.add_view(RateView(self))
-        try:
-            channel = await self.fetch_channel(self.config.forum_channel_id)
-        except (discord.NotFound, discord.Forbidden) as error:
-            raise RuntimeError(
-                "Cannot access AAR_FORUM_CHANNEL_ID. Check the ID, that the bot was "
-                "invited, and that it can view the channel."
-            ) from error
-        if not isinstance(channel, discord.ForumChannel):
-            raise RuntimeError("AAR_FORUM_CHANNEL_ID does not point to a forum channel")
-
-        # Commands registered to one server appear immediately.
-        guild = discord.Object(id=channel.guild.id)
-        self.tree.copy_global_to(guild=guild)
-        try:
-            synced = await self.tree.sync(guild=guild)
-        except discord.Forbidden as error:
-            raise RuntimeError(
-                "Cannot register slash commands. Invite the bot again with the "
-                "applications.commands scope."
-            ) from error
+        # Global commands reach every server the bot is in, including new ones.
+        synced = await self.tree.sync()
         log.info("Synced %d slash commands", len(synced))
 
     async def on_ready(self) -> None:
-        log.info("Logged in as %s", self.user)
+        log.info(
+            "Logged in as %s: in %d servers, %d set up",
+            self.user,
+            len(self.guilds),
+            self.db.count_settings(),
+        )
         if not self.config.ai_enabled:
             log.warning("OpenRouter is not configured: reports will have no AI analysis")
+        if not self._removed_server_commands:
+            self._removed_server_commands = True
+            await self.remove_server_commands()
+
+    async def remove_server_commands(self) -> None:
+        """Delete commands registered to a single server by an earlier version.
+
+        They would otherwise appear next to the global ones as duplicates.
+        """
+        for guild in self.guilds:
+            try:
+                if await self.tree.fetch_commands(guild=guild):
+                    await self.tree.sync(guild=guild)  # the tree has none: removes them
+                    log.info("Removed old server-only commands in %s", guild.id)
+            except discord.HTTPException as error:
+                log.warning("Could not check old commands in %s: %s", guild.id, error)
 
     # Helpers
 
-    def _mission_thread(self, interaction: discord.Interaction) -> discord.Thread | None:
+    async def _mission_context(self, interaction: discord.Interaction):
+        """Return the mission thread and server settings, or explain why not."""
+        settings = self.db.get_settings(interaction.guild_id)
+        if settings is None:
+            await self._tell(interaction, texts.NOT_SET_UP)
+            return None
         channel = interaction.channel
-        if isinstance(channel, discord.Thread) and channel.parent_id == self.config.forum_channel_id:
-            return channel
+        if (
+            isinstance(channel, discord.Thread)
+            and channel.parent_id == settings["forum_channel_id"]
+        ):
+            return channel, settings
+        await self._tell(interaction, texts.WRONG_PLACE)
         return None
 
-    def _is_manager(self, interaction: discord.Interaction) -> bool:
+    @staticmethod
+    def _is_manager(interaction: discord.Interaction, settings) -> bool:
         if interaction.permissions.administrator:
             return True
-        role_id = self.config.manager_role_id
+        role_id = settings["manager_role_id"]
         user = interaction.user
         return (
             role_id is not None
@@ -106,18 +156,21 @@ class AARBot(discord.Client):
     # New mission threads
 
     async def on_thread_create(self, thread: discord.Thread) -> None:
-        if thread.parent_id != self.config.forum_channel_id:
+        settings = self.db.get_settings(thread.guild.id)
+        if settings is None or thread.parent_id != settings["forum_channel_id"]:
             return
         if self._register_mission(thread)["prompt_posted_at"]:
             return
-        await self.post_prompt(thread)
+        await self.post_prompt(thread, settings["ping_role_id"])
 
-    async def post_prompt(self, thread: discord.Thread, sleep=asyncio.sleep) -> None:
+    async def post_prompt(
+        self, thread: discord.Thread, ping_role_id: int | None = None, sleep=asyncio.sleep
+    ) -> None:
         content = texts.PROMPT
         mentions = discord.AllowedMentions.none()
-        if self.config.ping_role_id is not None:
-            content = f"<@&{self.config.ping_role_id}>\n{content}"
-            mentions.roles = [discord.Object(id=self.config.ping_role_id)]
+        if ping_role_id is not None:
+            content = f"<@&{ping_role_id}>\n{content}"
+            mentions.roles = [discord.Object(id=ping_role_id)]
 
         for delay in (*PROMPT_RETRY_DELAYS, None):
             try:
@@ -134,10 +187,10 @@ class AARBot(discord.Client):
     # /aar and the button
 
     async def open_form(self, interaction: discord.Interaction) -> None:
-        thread = self._mission_thread(interaction)
-        if thread is None:
-            await self._tell(interaction, texts.WRONG_PLACE)
+        context = await self._mission_context(interaction)
+        if context is None:
             return
+        thread, _ = context
         if self._register_mission(thread)["status"] != "open":
             await self._tell(interaction, texts.CLOSED)
             return
@@ -147,11 +200,11 @@ class AARBot(discord.Client):
     # /aar-summary
 
     async def summarize_mission(self, interaction: discord.Interaction) -> None:
-        thread = self._mission_thread(interaction)
-        if thread is None:
-            await self._tell(interaction, texts.WRONG_PLACE)
+        context = await self._mission_context(interaction)
+        if context is None:
             return
-        if not self._is_manager(interaction):
+        thread, settings = context
+        if not self._is_manager(interaction, settings):
             await self._tell(interaction, texts.NOT_ALLOWED)
             return
         mission = self._register_mission(thread)
@@ -221,11 +274,11 @@ class AARBot(discord.Client):
     # /aar-reopen
 
     async def reopen_mission(self, interaction: discord.Interaction) -> None:
-        thread = self._mission_thread(interaction)
-        if thread is None:
-            await self._tell(interaction, texts.WRONG_PLACE)
+        context = await self._mission_context(interaction)
+        if context is None:
             return
-        if not self._is_manager(interaction):
+        thread, settings = context
+        if not self._is_manager(interaction, settings):
             await self._tell(interaction, texts.NOT_ALLOWED)
             return
         if thread.id in self._summarizing:
@@ -236,6 +289,78 @@ class AARBot(discord.Client):
             return
         log.info("Thread %s reopened", thread.id)
         await self._tell(interaction, texts.REOPENED)
+
+    # /aar-setup, /aar-settings, /aar-reset
+
+    async def _require_admin(self, interaction: discord.Interaction) -> bool:
+        # Discord hides these commands from others, but server settings can
+        # override that, so check here as well.
+        if interaction.permissions.administrator:
+            return True
+        await self._tell(interaction, texts.NOT_ALLOWED)
+        return False
+
+    async def configure(
+        self,
+        interaction: discord.Interaction,
+        forum: discord.ForumChannel,
+        manager: discord.Role | None = None,
+        ping: discord.Role | None = None,
+    ) -> None:
+        if not await self._require_admin(interaction):
+            return
+        if any(role is not None and role.is_default() for role in (manager, ping)):
+            await self._tell(interaction, texts.EVERYONE_NOT_ALLOWED)
+            return
+        self.db.save_settings(
+            interaction.guild_id,
+            forum.id,
+            manager.id if manager else None,
+            ping.id if ping else None,
+        )
+        log.info("Server %s set up with forum %s", interaction.guild_id, forum.id)
+        lines = [texts.SETUP_SAVED, self._describe_settings(interaction.guild_id)]
+        lines.extend(self._setup_warnings(interaction.guild.me, forum, ping))
+        await self._tell(interaction, "\n".join(lines))
+
+    @staticmethod
+    def _setup_warnings(
+        me: discord.Member, forum: discord.ForumChannel, ping: discord.Role | None
+    ) -> list[str]:
+        granted = forum.permissions_for(me)
+        missing = [name for flag, name in REQUIRED_PERMISSIONS if not getattr(granted, flag)]
+        warnings = []
+        if missing:
+            warnings.append(texts.MISSING_PERMISSIONS.format(permissions=", ".join(missing)))
+        if ping is not None and not (ping.mentionable or granted.mention_everyone):
+            warnings.append(texts.PING_NOT_MENTIONABLE)
+        return warnings
+
+    def _describe_settings(self, guild_id: int) -> str:
+        settings = self.db.get_settings(guild_id)
+        manager, ping = settings["manager_role_id"], settings["ping_role_id"]
+        return texts.SETTINGS.format(
+            forum=settings["forum_channel_id"],
+            manager=f"<@&{manager}>" if manager else texts.ADMINS_ONLY,
+            ping=f"<@&{ping}>" if ping else texts.NO_ROLE,
+        )
+
+    async def show_settings(self, interaction: discord.Interaction) -> None:
+        if not await self._require_admin(interaction):
+            return
+        if self.db.get_settings(interaction.guild_id) is None:
+            await self._tell(interaction, texts.NOT_SET_UP)
+            return
+        await self._tell(interaction, self._describe_settings(interaction.guild_id))
+
+    async def reset_settings(self, interaction: discord.Interaction) -> None:
+        if not await self._require_admin(interaction):
+            return
+        if not self.db.delete_settings(interaction.guild_id):
+            await self._tell(interaction, texts.NOT_SET_UP)
+            return
+        log.info("Server %s settings removed", interaction.guild_id)
+        await self._tell(interaction, texts.SETTINGS_CLEARED)
 
     async def _on_command_error(
         self, interaction: discord.Interaction, error: app_commands.AppCommandError
