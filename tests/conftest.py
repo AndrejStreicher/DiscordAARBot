@@ -1,0 +1,74 @@
+from unittest.mock import AsyncMock, MagicMock
+
+import discord
+import pytest
+
+from aarbot.bot import AARBot
+from aarbot.config import Config
+from aarbot.db import Database
+
+FORUM_ID = 100
+MANAGER_ROLE_ID = 555
+
+
+def ratings(design=8, enemies=7, tempo=9, performance=5):
+    return {"design": design, "enemies": enemies, "tempo": tempo, "performance": performance}
+
+
+@pytest.fixture
+def db(tmp_path):
+    database = Database(str(tmp_path / "test.sqlite3"))
+    yield database
+    database.close()
+
+
+@pytest.fixture
+def config():
+    return Config(
+        discord_token="test-token",
+        forum_channel_id=FORUM_ID,
+        manager_role_id=MANAGER_ROLE_ID,
+        openrouter_api_key="test-key",
+        openrouter_model="test/model",
+        openrouter_base_url="http://127.0.0.1:9",  # nothing listens here
+    )
+
+
+@pytest.fixture
+def bot(config, db):
+    return AARBot(config, db)
+
+
+def make_thread(thread_id=1, parent_id=FORUM_ID, name="OP Test"):
+    thread = MagicMock(spec=discord.Thread)
+    thread.id = thread_id
+    thread.parent_id = parent_id
+    thread.name = name
+    thread.send = AsyncMock()
+    return thread
+
+
+def make_interaction(channel, user_id=10, name="Player", admin=False, roles=()):
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.channel = channel
+    interaction.permissions = discord.Permissions(administrator=admin)
+    user = MagicMock(spec=discord.Member)
+    user.id = user_id
+    user.display_name = name
+    user.get_role.side_effect = lambda role_id: object() if role_id in roles else None
+    interaction.user = user
+    interaction.response = MagicMock()
+    interaction.response.send_message = AsyncMock()
+    interaction.response.send_modal = AsyncMock()
+    interaction.response.defer = AsyncMock()
+    interaction.response.is_done.return_value = False
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+    return interaction
+
+
+def reply(interaction):
+    """The text of the private reply sent to the user."""
+    call = interaction.response.send_message.await_args or interaction.followup.send.await_args
+    assert call.kwargs["ephemeral"] is True
+    return call.args[0]

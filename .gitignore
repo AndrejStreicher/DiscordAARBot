@@ -1,0 +1,23 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Databases
+data/
+*.sqlite3
+*.sqlite3-*
+*.db
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+*.log
+
+# Nix build outputs
+result
+result-*

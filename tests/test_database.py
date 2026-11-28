@@ -1,0 +1,89 @@
+import sqlite3
+
+import pytest
+
+from aarbot.db import Database, SaveResult
+
+from .conftest import ratings
+
+
+def test_initialisation_is_repeatable_and_data_persists(tmp_path):
+    path = str(tmp_path / "nested" / "aar.sqlite3")
+    first = Database(path)
+    first.ensure_mission(1, 100, "OP One")
+    first.save_submission(1, 10, "A", ratings(), "ok")
+    first.close()
+
+    second = Database(path)
+    assert second.get_mission(1)["title"] == "OP One"
+    assert second.get_submission(1, 10)["comment"] == "ok"
+    second.close()
+
+
+def test_resubmitting_replaces_the_entry(db):
+    db.ensure_mission(1, 100, "OP One")
+    assert db.save_submission(1, 10, "A", ratings(design=3), "first") is SaveResult.CREATED
+    assert db.save_submission(1, 10, "A2", ratings(design=9), "second") is SaveResult.UPDATED
+    rows = db.list_submissions(1)
+    assert len(rows) == 1
+    assert (rows[0]["design"], rows[0]["comment"], rows[0]["user_name"]) == (9, "second", "A2")
+
+
+def test_unique_constraint_blocks_duplicates(db):
+    db.ensure_mission(1, 100, "OP One")
+    db.save_submission(1, 10, "A", ratings(), "")
+    with pytest.raises(sqlite3.IntegrityError):
+        db._conn.execute(
+            "INSERT INTO submissions (thread_id, user_id, user_name, design, enemies, tempo, "
+            "performance, submitted_at) VALUES (1, 10, 'A', 1, 1, 1, 1, 'now')"
+        )
+
+
+@pytest.mark.parametrize("bad", [0, 11])
+def test_out_of_range_ratings_are_rejected(db, bad):
+    db.ensure_mission(1, 100, "OP One")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.save_submission(1, 10, "A", ratings(tempo=bad), "")
+
+
+def test_missions_are_separate(db):
+    db.ensure_mission(1, 100, "OP One")
+    db.ensure_mission(2, 100, "OP Two")
+    db.save_submission(1, 10, "A", ratings(design=1), "one")
+    db.save_submission(2, 10, "A", ratings(design=10), "two")
+    db.save_submission(2, 11, "B", ratings(), "")
+    assert [r["comment"] for r in db.list_submissions(1)] == ["one"]
+    assert len(db.list_submissions(2)) == 2
+    db.close_mission(1)
+    assert db.get_mission(2)["status"] == "open"
+
+
+def test_close_and_reopen_keep_submissions(db):
+    db.ensure_mission(1, 100, "OP One")
+    db.save_submission(1, 10, "A", ratings(), "kept")
+    db.close_mission(1)
+    db.mark_report_posted(1)
+    assert db.get_mission(1)["closed_at"]
+    assert db.save_submission(1, 10, "A", ratings(), "changed") is SaveResult.CLOSED
+    assert db.save_submission(1, 11, "B", ratings(), "late") is SaveResult.CLOSED
+
+    assert db.reopen_mission(1) is True
+    assert db.reopen_mission(1) is False
+    mission = db.get_mission(1)
+    assert (mission["status"], mission["closed_at"], mission["report_posted_at"]) == (
+        "open",
+        None,
+        None,
+    )
+    assert [r["comment"] for r in db.list_submissions(1)] == ["kept"]
+
+
+def test_ensure_mission_updates_title_but_not_status(db):
+    db.ensure_mission(1, 100, "Old")
+    db.close_mission(1)
+    mission = db.ensure_mission(1, 100, "New")
+    assert (mission["title"], mission["status"]) == ("New", "closed")
+
+
+def test_submission_without_a_mission_is_refused(db):
+    assert db.save_submission(99, 10, "A", ratings(), "") is SaveResult.CLOSED

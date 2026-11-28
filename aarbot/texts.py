@@ -1,0 +1,70 @@
+"""All Czech texts shown to Discord users."""
+
+# Commands
+CMD_AAR = "Ohodnotit tuto misi"
+CMD_SUMMARY = "Uzavřít hodnocení mise a zveřejnit report"
+CMD_REOPEN = "Znovu otevřít hodnocení mise"
+
+# Prompt posted in every new mission thread
+PROMPT = (
+    "**Jaká byla mise?** Ohodnoťte ji, zabere to jen chvilku. Funguje i příkaz `/aar`.\n"
+    "V reportu se hodnocení ukážou jen jako průměry, komentáře s vaším jménem. "
+    "Dokud je hodnocení otevřené, můžete svou odpověď změnit."
+)
+RATE_BUTTON = "Ohodnotit misi"
+
+# Form
+FORM_TITLE = "Hodnocení mise"
+RATING_PLACEHOLDER = "Vyberte 1–10 (10 = nejlepší)"
+RATING_WORST = "1 – velmi špatné"
+RATING_BEST = "10 – výborné"
+COMMENT_LABEL = "Komentář (nepovinný)"
+COMMENT_DESCRIPTION = "Co se povedlo a co zlepšit? V reportu bude s vaším jménem."
+
+# Replies visible only to the user
+SAVED = "Díky, hodnocení je uložené."
+UPDATED = "Hodnocení je upravené."
+WRONG_PLACE = "Tento příkaz funguje jen v příspěvku ve fóru určeném pro hodnocení misí."
+CLOSED = "Hodnocení této mise je už uzavřené."
+NOT_ALLOWED = "Na tohle nemáte oprávnění."
+NO_SUBMISSIONS = "Zatím nikdo neposlal hodnocení, report nevznikl a hodnocení zůstává otevřené."
+ALREADY_SUMMARIZED = (
+    "Report už byl zveřejněn. Pokud ho chcete vytvořit znovu, použijte nejdřív `/aar-reopen`."
+)
+SUMMARY_RUNNING = "Report se právě vytváří, počkejte prosím."
+SUMMARY_DONE = "Hodnocení je uzavřené a report zveřejněný."
+SUMMARY_POST_FAILED = (
+    "Hodnocení je uzavřené, ale report se nepodařilo celý odeslat. "
+    "Zkontrolujte oprávnění bota a spusťte `/aar-summary` znovu."
+)
+REOPENED = "Hodnocení je znovu otevřené. Uložené odpovědi zůstaly zachované."
+NOT_CLOSED = "Hodnocení této mise není uzavřené."
+UNEXPECTED_ERROR = "Něco se pokazilo. Zkuste to prosím znovu."
+
+# Report
+REPORT_TITLE = "VYHODNOCENÍ MISE — {title}"
+PARTICIPATION = "Účast"
+PARTICIPANT_COUNT = "Počet hodnocení: {count}"
+AVERAGES = "Průměrná hodnocení"
+OVERALL_SCORE = "Celkové skóre"
+OVERALL_NOTE = "Průměr kategorií: {categories}."
+HIGHEST = "Nejlépe hodnoceno"
+LOWEST = "Nejhůře hodnoceno"
+ALL_EQUAL = "Všechny kategorie stejně"
+
+ANALYSIS_TITLE = "Rozbor komentářů (AI)"
+POSITIVES = "Co se povedlo"
+IMPROVEMENTS = "Co zlepšit"
+THEMES = "Opakující se témata"
+RECOMMENDATIONS = "Doporučení"
+ASSESSMENT = "Celkové zhodnocení"
+NO_ITEMS = "Nic konkrétního."
+NO_THEMES = "Z komentářů nelze spolehlivě určit opakující se témata."
+AI_DISCLAIMER = "Vytvořeno pomocí AI, může obsahovat chyby. Původní komentáře jsou níže."
+AI_FAILED = (
+    "Rozbor komentářů se nepodařilo vytvořit. Číselné výsledky a komentáře tím nejsou dotčené."
+)
+NO_COMMENTS = "Nikdo neposlal písemný komentář."
+
+COMMENTS_TITLE = "Komentáře hráčů"
+CONTINUED = "(pokračování)"
