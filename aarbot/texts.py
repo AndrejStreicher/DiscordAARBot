@@ -31,7 +31,7 @@ PING_NOT_MENTIONABLE = (
 # Prompt posted in every new mission thread
 PROMPT = (
     "**Jaká byla mise?** Ohodnoťte ji, zabere to jen chvilku. Funguje i příkaz `/aar`.\n"
-    "V reportu se hodnocení ukážou jen jako průměry, komentáře s vaším jménem. "
+    "Vaše hodnocení i komentář se zveřejní v tomto vlákně pod vaším jménem. "
     "Dokud je hodnocení otevřené, můžete svou odpověď změnit."
 )
 RATE_BUTTON = "Ohodnotit misi"
@@ -42,11 +42,14 @@ RATING_PLACEHOLDER = "Vyberte 1–10 (10 = nejlepší)"
 RATING_WORST = "1 – velmi špatné"
 RATING_BEST = "10 – výborné"
 COMMENT_LABEL = "Komentář (nepovinný)"
-COMMENT_DESCRIPTION = "Co se povedlo a co zlepšit? V reportu bude s vaším jménem."
+COMMENT_DESCRIPTION = "Co se povedlo a co zlepšit? Hodnocení i komentář uvidí všichni."
 
 # Replies visible only to the user
-SAVED = "Díky, hodnocení je uložené."
+SAVED = "Díky, hodnocení je zveřejněné ve vlákně."
 UPDATED = "Hodnocení je upravené."
+SAVED_NOT_POSTED = (
+    "Hodnocení je uložené, ale nepodařilo se ho zveřejnit ve vlákně. Zkuste ho odeslat znovu."
+)
 WRONG_PLACE = "Tento příkaz funguje jen v příspěvku ve fóru určeném pro hodnocení misí."
 CLOSED = "Hodnocení této mise je už uzavřené."
 NOT_ALLOWED = "Na tohle nemáte oprávnění."
@@ -83,11 +86,11 @@ RECOMMENDATIONS = "Doporučení"
 ASSESSMENT = "Celkové zhodnocení"
 NO_ITEMS = "Nic konkrétního."
 NO_THEMES = "Z komentářů nelze spolehlivě určit opakující se témata."
-AI_DISCLAIMER = "Vytvořeno pomocí AI, může obsahovat chyby. Původní komentáře jsou níže."
+AI_DISCLAIMER = "Vytvořeno pomocí AI, může obsahovat chyby."
 AI_FAILED = (
     "Rozbor komentářů se nepodařilo vytvořit. Číselné výsledky a komentáře tím nejsou dotčené."
 )
 NO_COMMENTS = "Nikdo neposlal písemný komentář."
 
-COMMENTS_TITLE = "Komentáře hráčů"
+COMMENTS_TITLE = "Další komentáře hráčů"
 CONTINUED = "(pokračování)"

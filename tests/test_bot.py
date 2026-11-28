@@ -1,5 +1,6 @@
 """Command and form behaviour, with Discord objects replaced by mocks."""
 
+import asyncio
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -58,8 +59,16 @@ async def summarize(bot, thread, **who):
     return interaction
 
 
+def sent_embeds(thread):
+    return [c.kwargs["embed"].to_dict() for c in thread.send.await_args_list]
+
+
 def sent_text(thread):
-    return str([c.kwargs["embed"].to_dict() for c in thread.send.await_args_list])
+    return str(sent_embeds(thread))
+
+
+def http_error(kind, status):
+    return kind(MagicMock(status=status, reason="error"), "failed")
 
 
 async def test_form_fits_discord_limits(bot):
@@ -118,9 +127,32 @@ async def test_commands_only_work_in_the_configured_forum(bot, db, method, chann
     assert db.get_mission(1) is None
 
 
-async def test_submit_then_edit(bot, db):
+async def test_submission_is_posted_in_the_thread(bot, db):
     thread = make_thread()
-    assert reply(await submit(bot, thread, design=4)) == texts.SAVED
+    assert reply(await submit(bot, thread, design=4, comment="Dobrá mise")) == texts.SAVED
+    [post] = sent_embeds(thread)
+    assert post["author"]["name"] == "Player"
+    assert post["description"] == "Dobrá mise"
+    assert [(f["name"], f["value"]) for f in post["fields"]] == [
+        ("Design mise", "**4/10**"),
+        ("Nepřátelé", "**7/10**"),
+        ("Tempo", "**9/10**"),
+        ("Výkon", "**5/10**"),
+    ]
+    row = db.get_submission(1, 10)
+    assert (row["message_id"], row["published"]) == (1000, 1)
+
+
+async def test_post_without_a_comment_has_only_ratings(bot):
+    thread = make_thread()
+    await submit(bot, thread, comment="")
+    [post] = sent_embeds(thread)
+    assert "description" not in post and len(post["fields"]) == 4
+
+
+async def test_resubmitting_edits_the_same_post(bot, db):
+    thread = make_thread()
+    await submit(bot, thread, design=4)
 
     opened = await open_form(bot, thread)
     modal = opened.response.send_modal.await_args.args[0]
@@ -128,8 +160,59 @@ async def test_submit_then_edit(bot, db):
     assert modal.comment.default == "Super"
 
     assert reply(await submit(bot, thread, design=9)) == texts.UPDATED
+    assert thread.send.await_count == 1
+    edited = thread.posts[1000].edit.await_args.kwargs["embed"].to_dict()
+    assert edited["fields"][0]["value"] == "**9/10**"
     assert [r["design"] for r in db.list_submissions(1)] == [9]
-    thread.send.assert_not_awaited()  # individual submissions stay private
+
+
+async def test_each_player_gets_their_own_post(bot, db):
+    thread = make_thread()
+    await submit(bot, thread, user_id=10)
+    await submit(bot, thread, user_id=11)
+    assert [r["message_id"] for r in db.list_submissions(1)] == [1000, 1001]
+
+
+async def test_quick_double_submit_posts_once(bot):
+    thread = make_thread()
+    send = thread.send.side_effect
+
+    async def slow_send(*args, **kwargs):
+        await asyncio.sleep(0.01)
+        return send(*args, **kwargs)
+
+    thread.send.side_effect = slow_send
+    await asyncio.gather(submit(bot, thread, design=3), submit(bot, thread, design=8))
+    assert thread.send.await_count == 1
+    thread.posts[1000].edit.assert_awaited_once()
+
+
+async def test_deleted_post_is_sent_again(bot, db):
+    thread = make_thread()
+    await submit(bot, thread)
+    thread.get_partial_message(1000).edit.side_effect = http_error(discord.NotFound, 404)
+    assert reply(await submit(bot, thread)) == texts.UPDATED
+    assert db.get_submission(1, 10)["message_id"] == 1001
+
+
+@pytest.mark.parametrize("already_posted", [False, True])
+async def test_failed_post_is_saved_and_shown_in_the_summary(bot, db, already_posted):
+    thread = make_thread()
+    send = thread.send.side_effect
+    if already_posted:
+        await submit(bot, thread, comment="starý")
+        thread.get_partial_message(1000).edit.side_effect = http_error(discord.Forbidden, 403)
+    else:
+        thread.send.side_effect = http_error(discord.Forbidden, 403)
+    late = await submit(bot, thread, comment="nezveřejněný")
+    assert reply(late) == texts.SAVED_NOT_POSTED
+    row = db.get_submission(1, 10)
+    assert (row["comment"], row["published"]) == ("nezveřejněný", 0)
+
+    thread.send.side_effect = send
+    thread.send.reset_mock()
+    await summarize(bot, thread)
+    assert texts.COMMENTS_TITLE in sent_text(thread) and "nezveřejněný" in sent_text(thread)
 
 
 async def test_submission_parsed_from_a_discord_payload(bot, db):
@@ -238,9 +321,11 @@ async def test_summary_then_reopen_cycle(bot, db):
     await submit(bot, thread, user_id=11, comment="Druhý")
 
     assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
-    assert thread.send.await_count == 3  # numbers, analysis, comments
-    text = sent_text(thread)
-    assert all(word in text for word in ("Počet hodnocení: 2", "celkem fajn", "První", "Player"))
+    # Two player posts, then numbers and analysis. Comments are not repeated.
+    assert thread.send.await_count == 4
+    summary = str(sent_embeds(thread)[2:])
+    assert "Počet hodnocení: 2" in summary and "celkem fajn" in summary
+    assert "První" not in summary and texts.COMMENTS_TITLE not in summary
     assert reply(await open_form(bot, thread, user_id=12)) == texts.CLOSED
     assert reply(await summarize(bot, thread)) == texts.ALREADY_SUMMARIZED
 
@@ -258,7 +343,7 @@ async def test_summary_only_includes_its_own_mission(bot):
     await submit(bot, two, comment="jen-dva")
     await summarize(bot, one)
     assert "jen-jedna" in sent_text(one) and "jen-dva" not in sent_text(one)
-    two.send.assert_not_awaited()
+    assert two.send.await_count == 1  # only the player's own post, no summary
 
 
 async def test_mission_is_closed_before_ai_runs(bot, db, monkeypatch):
@@ -329,13 +414,13 @@ async def test_single_comment_has_no_themes(bot):
 async def test_failed_post_can_be_retried(bot, db):
     thread = make_thread()
     await submit(bot, thread)
-    response = MagicMock(status=403, reason="Forbidden")
-    thread.send.side_effect = discord.Forbidden(response, "missing permissions")
+    send = thread.send.side_effect
+    thread.send.side_effect = http_error(discord.Forbidden, 403)
     assert reply(await summarize(bot, thread)) == texts.SUMMARY_POST_FAILED
     mission = db.get_mission(1)
     assert mission["status"] == "closed" and mission["report_posted_at"] is None
 
-    thread.send.side_effect = None
+    thread.send.side_effect = send
     assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
 
 

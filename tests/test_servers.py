@@ -176,6 +176,13 @@ def test_database_from_the_first_release_is_upgraded(tmp_path):
     old.close()
 
     upgraded = Database(path)
+    row = upgraded.get_submission(1, 10)
+    assert (row["message_id"], row["published"]) == (None, 0)
+    upgraded.mark_published(1, 10, 42)
+    upgraded.close()
+
+    upgraded = Database(path)  # upgrading twice is harmless
+    assert upgraded.get_submission(1, 10)["message_id"] == 42
     assert upgraded.get_settings(GUILD_ID) is None
     upgraded.save_settings(GUILD_ID, FORUM_ID)
     assert upgraded.get_mission(1)["title"] == "Old"

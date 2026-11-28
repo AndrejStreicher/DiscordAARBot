@@ -59,7 +59,11 @@ def assert_within_discord_limits(embeds):
 
 def test_many_long_comments_are_split_without_loss():
     submissions = [
-        {"user_name": f"Player{i}", "comment": f"start{i} " + "slovo " * 160 + f"end{i}"}
+        {
+            "user_name": f"Player{i}",
+            "comment": f"start{i} " + "slovo " * 160 + f"end{i}",
+            "published": 0,
+        }
         for i in range(60)
     ]
     embeds = report.comment_embeds(submissions)
@@ -71,15 +75,26 @@ def test_many_long_comments_are_split_without_loss():
 
 @pytest.mark.parametrize("comment", ["x" * 12000, "*" * 12000, "a\n" * 6000])
 def test_text_without_spaces_or_with_escapes_still_fits(comment):
-    assert_within_discord_limits(report.comment_embeds([{"user_name": "A", "comment": comment}]))
+    submission = {"user_name": "A", "comment": comment, "published": 0}
+    assert_within_discord_limits(report.comment_embeds([submission]))
 
 
 def test_comments_cannot_inject_mentions_or_links():
-    [embed] = report.comment_embeds(
-        [{"user_name": "A", "comment": "@everyone [klik](https://example.test)"}]
-    )
-    assert "@everyone" not in embed.description
-    assert "\\[klik]" in embed.description
+    submission = ratings() | {
+        "user_name": "A",
+        "comment": "@everyone [klik](https://example.test)",
+        "published": 0,
+    }
+    [listed] = report.comment_embeds([submission])
+    for embed in (listed, report.submission_embed(submission)):
+        assert "@everyone" not in embed.description
+        assert "\\[klik]" in embed.description
+
+
+def test_longest_possible_player_post_fits():
+    submission = ratings() | {"user_name": "N" * 32, "comment": "*" * 1000}
+    embed = report.submission_embed(submission)
+    assert len(embed.description) <= 4096 and len(embed) <= 6000
 
 
 def test_long_analysis_is_split():

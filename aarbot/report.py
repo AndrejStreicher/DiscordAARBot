@@ -1,4 +1,4 @@
-"""Build the Discord embeds of a mission report.
+"""Build the Discord embeds of player ratings and mission reports.
 
 Each embed returned here is sent as its own message, which keeps every message
 within Discord's limits (4096 characters of description, 6000 per message).
@@ -80,6 +80,18 @@ def _text_embeds(title: str, blocks: Sequence[str]) -> list[discord.Embed]:
     ]
 
 
+def submission_embed(submission: Mapping, avatar_url: str | None = None) -> discord.Embed:
+    """One player's rating, as posted publicly in the mission thread."""
+    comment = submission["comment"]
+    embed = discord.Embed(description=_safe(comment) if comment else None, colour=COLOUR)
+    # The author line is plain text in Discord, so the name needs no escaping.
+    embed.set_author(name=submission["user_name"], icon_url=avatar_url)
+    for category in CATEGORIES:
+        value = submission[category.key]
+        embed.add_field(name=category.label, value=f"**{value}/10**")
+    return embed
+
+
 def statistics_embed(mission_title: str, stats: Statistics) -> discord.Embed:
     title = texts.REPORT_TITLE.format(title=mission_title)[:TITLE_LIMIT]
     embed = discord.Embed(title=title, colour=COLOUR)
@@ -125,7 +137,10 @@ def notice_embed(message: str) -> discord.Embed:
 
 
 def comment_embeds(submissions: Sequence[Mapping]) -> list[discord.Embed]:
+    """Comments that players cannot already read in their own posts."""
     blocks = [
-        f"**{_safe(s['user_name'])}**\n{_safe(s['comment'])}" for s in submissions if s["comment"]
+        f"**{_safe(s['user_name'])}**\n{_safe(s['comment'])}"
+        for s in submissions
+        if s["comment"] and not s["published"]
     ]
     return _text_embeds(texts.COMMENTS_TITLE, blocks)

@@ -2,13 +2,14 @@
 
 import asyncio
 import logging
+from collections import defaultdict
 
 import discord
 from discord import app_commands
 
 from . import openrouter, ratings, report, texts
 from .config import Config
-from .db import Database
+from .db import Database, SaveResult
 from .ui import RateView, RatingModal, reply_error
 
 log = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ class AARBot(discord.Client):
         # Threads whose report is being built right now. Empty after a restart,
         # so an interrupted summary can simply be run again.
         self._summarizing: set[int] = set()
+        # One lock per (thread, user), so quick resubmissions cannot post twice.
+        self._publishing: defaultdict[tuple[int, int], asyncio.Lock] = defaultdict(asyncio.Lock)
         self._removed_server_commands = False
         self._register_commands()
 
@@ -196,6 +199,50 @@ class AARBot(discord.Client):
             return
         existing = self.db.get_submission(thread.id, interaction.user.id)
         await interaction.response.send_modal(RatingModal(self, thread.id, existing))
+
+    # Submitting the form
+
+    async def submit(
+        self,
+        interaction: discord.Interaction,
+        thread_id: int,
+        scores: dict[str, int],
+        comment: str,
+    ) -> None:
+        """Save a submission and post it in the mission thread."""
+        user = interaction.user
+        result = self.db.save_submission(thread_id, user.id, user.display_name, scores, comment)
+        if result is SaveResult.CLOSED:
+            await self._tell(interaction, texts.CLOSED)
+            return
+        log.info("Submission %s in thread %s", result.value, thread_id)
+        # Posting may take longer than the three seconds Discord allows for a reply.
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        if await self._publish_submission(interaction.channel, user):
+            message = texts.SAVED if result is SaveResult.CREATED else texts.UPDATED
+        else:
+            message = texts.SAVED_NOT_POSTED
+        await interaction.followup.send(message, ephemeral=True)
+
+    async def _publish_submission(self, thread: discord.Thread, user: discord.Member) -> bool:
+        """Create the user's public post, or edit it if there already is one."""
+        async with self._publishing[thread.id, user.id]:
+            submission = self.db.get_submission(thread.id, user.id)
+            embed = report.submission_embed(submission, user.display_avatar.url)
+            message_id = submission["message_id"]
+            try:
+                if message_id is not None:
+                    try:
+                        await thread.get_partial_message(message_id).edit(embed=embed)
+                    except discord.NotFound:
+                        message_id = None  # somebody deleted the post: send a new one
+                if message_id is None:
+                    message_id = (await thread.send(embed=embed)).id
+            except discord.HTTPException as error:
+                log.error("Could not post a rating in thread %s: %s", thread.id, error)
+                return False
+            self.db.mark_published(thread.id, user.id, message_id)
+            return True
 
     # /aar-summary
 

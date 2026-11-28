@@ -1,9 +1,9 @@
 # DiscordAARBot
 
 A small Discord bot that collects After Action Reviews for Arma 3 missions. Each
-post in a forum channel is one mission. Players rate it in a popup form, and a
-manager closes it to publish a report in the same post. Everything players see is
-in Czech.
+post in a forum channel is one mission. Players rate it in a popup form, each
+rating appears in the post under their name, and a manager closes the mission to
+publish a summary. Everything players see is in Czech.
 
 One running bot can serve several Discord servers. Each server's admins choose
 their own forum and roles inside Discord.
@@ -22,11 +22,12 @@ their own forum and roles inside Discord.
    | Výkon | FPS, desync, bugs (1–10) |
    | Komentář | Optional text, up to 1000 characters |
 
-   10 is always the best score. Submitting again while the mission is open
-   replaces the earlier answer; the form comes prefilled.
-3. A manager runs `/aar-summary` in the post. The mission closes and the bot posts
-   the averages, an AI analysis of the comments, and the comments with their
-   authors' names.
+   10 is always the best score.
+3. The bot posts the ratings and comment in the mission post, under the player's
+   name. Submitting again while the mission is open edits that message; the form
+   comes prefilled. Everyone can still chat in the post as before.
+4. A manager runs `/aar-summary` in the post. The mission closes and the bot posts
+   the averages and an AI analysis of the comments.
 
 | Command | Who | What it does |
 |---|---|---|
@@ -42,13 +43,14 @@ depends largely on hardware and server, so it is shown separately.
 
 ### Privacy
 
-- The report shows ratings only as averages. With one or two submissions, those
-  averages can still reveal individual scores.
-- Comments are published with the author's name.
+- Nothing is anonymous: ratings and comments are visible to everyone who can read
+  the forum post, under the player's name. The form says so.
+- If a rating could not be posted, its comment is listed in the summary instead,
+  with the author's name.
 - Only comment texts are sent to OpenRouter: no names, IDs or ratings. A name
   typed inside a comment is sent as written.
-- Whoever can read the database file can see everyone's ratings, on every server
-  the bot serves.
+- Whoever can read the database file can see all submissions from every server the
+  bot serves.
 
 ## Setup
 
@@ -83,8 +85,8 @@ https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applicat
 | Bot permission | Why |
 |---|---|
 | View Channels | See the forum and its posts |
-| Send Messages in Threads | Post the button and the report |
-| Embed Links | Show the report |
+| Send Messages in Threads | Post the button, ratings and summary |
+| Embed Links | Show ratings and the summary |
 | Read Message History | Work inside existing posts |
 
 If the forum is private, also allow the bot's role in the channel's permissions.
@@ -343,6 +345,11 @@ registered.
 
 ## Behaviour worth knowing
 
+- Ratings saved by an earlier version, which kept them private, are not posted
+  retroactively. Their comments appear in the summary, and a rating is posted if
+  its author submits the form again.
+- If a player's message is deleted, submitting again posts a new one. Deleting the
+  message does not delete the stored rating from the averages.
 - The button is added only to posts created while the bot is running and the
   server is set up. In older posts, or after downtime, players can use `/aar`.
 - After a server switches to another forum, posts in the old one no longer accept

@@ -20,8 +20,8 @@ _RATING_COLUMNS = ",\n    ".join(
 )
 
 # Every statement is "IF NOT EXISTS": running this on an older database adds the
-# tables it lacks and leaves the data alone. Changing an existing table would
-# need a real migration.
+# tables it lacks and leaves the data alone. Columns added to an existing table
+# are listed in ADDED_COLUMNS.
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS guild_settings (
     guild_id         INTEGER PRIMARY KEY,
@@ -50,9 +50,18 @@ CREATE TABLE IF NOT EXISTS submissions (
     {_RATING_COLUMNS},
     comment      TEXT NOT NULL DEFAULT '',
     submitted_at TEXT NOT NULL,
+    message_id   INTEGER,
+    published    INTEGER NOT NULL DEFAULT 0,
     UNIQUE (thread_id, user_id)
 );
 """
+
+# (table, column, definition) for columns that older databases do not have yet.
+# message_id: the public post of a submission. published: that post is up to date.
+ADDED_COLUMNS = (
+    ("submissions", "message_id", "INTEGER"),
+    ("submissions", "published", "INTEGER NOT NULL DEFAULT 0"),
+)
 
 
 class SaveResult(Enum):
@@ -74,6 +83,14 @@ class Database:
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA journal_mode = WAL")
         self._conn.executescript(SCHEMA)
+        self._add_missing_columns()
+
+    def _add_missing_columns(self) -> None:
+        for table, column, definition in ADDED_COLUMNS:
+            existing = {row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                with self._conn:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def close(self) -> None:
         self._conn.close()
@@ -188,6 +205,7 @@ class Database:
             _now(),
         ]
         updates = ", ".join(f"{column} = excluded.{column}" for column in columns[2:])
+        updates += ", published = 0"  # the public post, if any, is now out of date
         with self._conn:
             self._conn.execute(
                 f"INSERT INTO submissions ({', '.join(columns)}) "
@@ -196,6 +214,14 @@ class Database:
                 values,
             )
         return SaveResult.UPDATED if existed else SaveResult.CREATED
+
+    def mark_published(self, thread_id: int, user_id: int, message_id: int) -> None:
+        with self._conn:
+            self._conn.execute(
+                "UPDATE submissions SET message_id = ?, published = 1 "
+                "WHERE thread_id = ? AND user_id = ?",
+                (message_id, thread_id, user_id),
+            )
 
     def get_submission(self, thread_id: int, user_id: int) -> sqlite3.Row | None:
         return self._conn.execute(

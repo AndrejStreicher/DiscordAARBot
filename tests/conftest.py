@@ -1,3 +1,4 @@
+from itertools import count
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
@@ -47,7 +48,13 @@ def make_thread(thread_id=1, parent_id=FORUM_ID, name="OP Test", guild_id=GUILD_
     thread.guild.id = guild_id
     thread.parent_id = parent_id
     thread.name = name
-    thread.send = AsyncMock()
+    message_ids = count(thread_id * 1000)
+    thread.send = AsyncMock(side_effect=lambda *a, **k: MagicMock(id=next(message_ids)))
+    posts = {}  # message id -> partial message, to inspect edits
+    thread.get_partial_message = MagicMock(
+        side_effect=lambda i: posts.setdefault(i, MagicMock(edit=AsyncMock()))
+    )
+    thread.posts = posts
     return thread
 
 
@@ -64,6 +71,7 @@ def make_interaction(
     user = MagicMock(spec=discord.Member)
     user.id = user_id
     user.display_name = name
+    user.display_avatar.url = "https://cdn.example.test/avatar.png"
     user.get_role.side_effect = lambda role_id: object() if role_id in roles else None
     interaction.user = user
     interaction.response = MagicMock()

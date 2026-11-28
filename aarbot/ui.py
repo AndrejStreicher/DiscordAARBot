@@ -8,7 +8,6 @@ import discord
 from discord import ui
 
 from . import texts
-from .db import SaveResult
 from .ratings import CATEGORIES, MAX_RATING, MIN_RATING
 
 if TYPE_CHECKING:
@@ -75,19 +74,12 @@ class RatingModal(ui.Modal):
         )
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        result = self.bot.db.save_submission(
+        await self.bot.submit(
+            interaction,
             self.thread_id,
-            interaction.user.id,
-            interaction.user.display_name,
             {key: int(select.values[0]) for key, select in self.ratings.items()},
             self.comment.value.strip(),
         )
-        if result is SaveResult.CLOSED:
-            message = texts.CLOSED
-        else:
-            message = texts.SAVED if result is SaveResult.CREATED else texts.UPDATED
-            log.info("Submission %s in thread %s", result.value, self.thread_id)
-        await interaction.response.send_message(message, ephemeral=True)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         log.error("Submitting the form failed", exc_info=error)
