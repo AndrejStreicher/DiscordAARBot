@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aarbot"
+version = "0.1.0"
+description = "Discord bot collecting Arma 3 After Action Reviews"
+requires-python = ">=3.11"
+# Keep in step with requirements.txt and nix/package.nix.
+dependencies = [
+    "discord.py>=2.6.4,<3",
+    "aiohttp>=3.9,<4",
+    "python-dotenv>=1.0,<2",
+]
+
+[project.scripts]
+aarbot = "aarbot.__main__:main"
+
+[tool.setuptools]
+packages = ["aarbot"]

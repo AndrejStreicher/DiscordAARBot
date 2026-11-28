@@ -1,0 +1,165 @@
+"""SQLite storage.
+
+Calls are synchronous on purpose: every query is a tiny local operation, and
+having no ``await`` inside a method means two interactions can never interleave
+halfway through a check-then-write.
+"""
+
+import sqlite3
+from datetime import datetime, timezone
+from enum import Enum
+from pathlib import Path
+
+from .ratings import CATEGORIES, MAX_RATING, MIN_RATING
+
+_RATING_KEYS = [c.key for c in CATEGORIES]
+
+_RATING_COLUMNS = ",\n    ".join(
+    f"{key} INTEGER NOT NULL CHECK ({key} BETWEEN {MIN_RATING} AND {MAX_RATING})"
+    for key in _RATING_KEYS
+)
+
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS missions (
+    thread_id        INTEGER PRIMARY KEY,
+    channel_id       INTEGER NOT NULL,
+    title            TEXT NOT NULL,
+    status           TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+    created_at       TEXT NOT NULL,
+    closed_at        TEXT,
+    report_posted_at TEXT,
+    prompt_posted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS submissions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id    INTEGER NOT NULL REFERENCES missions (thread_id),
+    user_id      INTEGER NOT NULL,
+    user_name    TEXT NOT NULL,
+    {_RATING_COLUMNS},
+    comment      TEXT NOT NULL DEFAULT '',
+    submitted_at TEXT NOT NULL,
+    UNIQUE (thread_id, user_id)
+);
+"""
+
+
+class SaveResult(Enum):
+    CREATED = "created"
+    UPDATED = "updated"
+    CLOSED = "closed"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Database:
+    def __init__(self, path: str):
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(path)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.executescript(SCHEMA)
+
+    def close(self) -> None:
+        self._conn.close()
+
+    # Missions
+
+    def ensure_mission(self, thread_id: int, channel_id: int, title: str) -> sqlite3.Row:
+        """Register the mission if it is new, refresh its title, and return it."""
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO missions (thread_id, channel_id, title, created_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (thread_id) DO UPDATE SET title = excluded.title",
+                (thread_id, channel_id, title, _now()),
+            )
+        return self.get_mission(thread_id)
+
+    def get_mission(self, thread_id: int) -> sqlite3.Row | None:
+        return self._conn.execute(
+            "SELECT * FROM missions WHERE thread_id = ?", (thread_id,)
+        ).fetchone()
+
+    def close_mission(self, thread_id: int) -> None:
+        """Stop accepting submissions. Keeps the first closure timestamp."""
+        with self._conn:
+            self._conn.execute(
+                "UPDATE missions SET status = 'closed', closed_at = ? "
+                "WHERE thread_id = ? AND status = 'open'",
+                (_now(), thread_id),
+            )
+
+    def reopen_mission(self, thread_id: int) -> bool:
+        """Accept submissions again. Returns False if the mission was not closed."""
+        with self._conn:
+            cursor = self._conn.execute(
+                "UPDATE missions SET status = 'open', closed_at = NULL, "
+                "report_posted_at = NULL WHERE thread_id = ? AND status = 'closed'",
+                (thread_id,),
+            )
+        return cursor.rowcount == 1
+
+    def mark_report_posted(self, thread_id: int) -> None:
+        with self._conn:
+            self._conn.execute(
+                "UPDATE missions SET report_posted_at = ? WHERE thread_id = ?",
+                (_now(), thread_id),
+            )
+
+    def mark_prompt_posted(self, thread_id: int) -> None:
+        with self._conn:
+            self._conn.execute(
+                "UPDATE missions SET prompt_posted_at = ? WHERE thread_id = ?",
+                (_now(), thread_id),
+            )
+
+    # Submissions
+
+    def save_submission(
+        self,
+        thread_id: int,
+        user_id: int,
+        user_name: str,
+        ratings: dict[str, int],
+        comment: str,
+    ) -> SaveResult:
+        """Insert or replace a user's submission, only while the mission is open."""
+        mission = self.get_mission(thread_id)
+        if mission is None or mission["status"] != "open":
+            return SaveResult.CLOSED
+        existed = self.get_submission(thread_id, user_id) is not None
+
+        columns = ["thread_id", "user_id", "user_name", *_RATING_KEYS, "comment", "submitted_at"]
+        values = [
+            thread_id,
+            user_id,
+            user_name,
+            *(ratings[key] for key in _RATING_KEYS),
+            comment,
+            _now(),
+        ]
+        updates = ", ".join(f"{column} = excluded.{column}" for column in columns[2:])
+        with self._conn:
+            self._conn.execute(
+                f"INSERT INTO submissions ({', '.join(columns)}) "
+                f"VALUES ({', '.join('?' * len(columns))}) "
+                f"ON CONFLICT (thread_id, user_id) DO UPDATE SET {updates}",
+                values,
+            )
+        return SaveResult.UPDATED if existed else SaveResult.CREATED
+
+    def get_submission(self, thread_id: int, user_id: int) -> sqlite3.Row | None:
+        return self._conn.execute(
+            "SELECT * FROM submissions WHERE thread_id = ? AND user_id = ?",
+            (thread_id, user_id),
+        ).fetchone()
+
+    def list_submissions(self, thread_id: int) -> list[sqlite3.Row]:
+        return self._conn.execute(
+            "SELECT * FROM submissions WHERE thread_id = ? ORDER BY id", (thread_id,)
+        ).fetchall()
