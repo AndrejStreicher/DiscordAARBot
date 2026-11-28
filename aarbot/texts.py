@@ -4,6 +4,29 @@
 CMD_AAR = "Ohodnotit tuto misi"
 CMD_SUMMARY = "Uzavřít hodnocení mise a zveřejnit report"
 CMD_REOPEN = "Znovu otevřít hodnocení mise"
+CMD_SETUP = "Nastavit bota na tomto serveru (nevyplněné role se zruší)"
+CMD_SETTINGS = "Zobrazit nastavení bota na tomto serveru"
+CMD_RESET = "Smazat nastavení bota na tomto serveru"
+OPTION_FORUM = "Fórum, kde každý příspěvek je jedna mise"
+OPTION_MANAGER = "Role, která smí uzavírat hodnocení (správci serveru smí vždy)"
+OPTION_PING = "Role, která se označí u nové mise"
+
+# Server setup
+NOT_SET_UP = (
+    "Bot na tomto serveru ještě není nastavený. Požádejte správce serveru, "
+    "aby spustil `/aar-setup`."
+)
+SETUP_SAVED = "Nastavení je uložené."
+SETTINGS = "Fórum: <#{forum}>\nRole pro správu: {manager}\nRole k označení: {ping}"
+ADMINS_ONLY = "žádná (jen správci serveru)"
+NO_ROLE = "žádná"
+SETTINGS_CLEARED = "Nastavení je smazané. Uložená hodnocení zůstala zachovaná."
+EVERYONE_NOT_ALLOWED = "Roli @everyone použít nelze, vyberte jinou roli."
+MISSING_PERMISSIONS = "Pozor, botovi ve fóru chybí oprávnění: {permissions}."
+PING_NOT_MENTIONABLE = (
+    "Pozor, roli k označení bot nemůže zmínit. Povolte zmiňování v nastavení role, "
+    "nebo dejte botovi oprávnění zmiňovat všechny role."
+)
 
 # Prompt posted in every new mission thread
 PROMPT = (

@@ -9,7 +9,15 @@ import pytest
 from aarbot import openrouter, texts
 from aarbot.ui import RateView, RatingModal
 
-from .conftest import MANAGER_ROLE_ID, make_interaction, make_thread, ratings, reply
+from .conftest import (
+    FORUM_ID,
+    GUILD_ID,
+    MANAGER_ROLE_ID,
+    make_interaction,
+    make_thread,
+    ratings,
+    reply,
+)
 
 ANALYSIS = openrouter.Analysis(["dobré"], ["horší"], ["téma"], ["rada"], "celkem fajn")
 
@@ -69,9 +77,33 @@ async def test_button_is_persistent(bot):
 
 
 def test_commands_and_intents(bot):
-    assert sorted(c.name for c in bot.tree.get_commands()) == ["aar", "aar-reopen", "aar-summary"]
-    for command in bot.tree.get_commands():
-        assert len(command.to_dict(bot.tree)["description"]) <= 100
+    payloads = {c.name: c.to_dict(bot.tree) for c in bot.tree.get_commands()}
+    assert sorted(payloads) == [
+        "aar",
+        "aar-reopen",
+        "aar-reset",
+        "aar-settings",
+        "aar-setup",
+        "aar-summary",
+    ]
+    admin_only = str(discord.Permissions(administrator=True).value)
+    for name, payload in payloads.items():
+        assert len(payload["description"]) <= 100
+        assert payload["contexts"] == [0] and payload["integration_types"] == [0]
+        hidden = name in ("aar-setup", "aar-settings", "aar-reset")
+        assert str(payload["default_member_permissions"]) == (admin_only if hidden else "None")
+    options = payloads["aar-setup"]["options"]
+    assert [(o["name"], o["required"]) for o in options] == [
+        ("forum", True),
+        ("manager", False),
+        ("ping", False),
+    ]
+    # discord.py counts media channels, which also consist of posts, as forums.
+    assert options[0]["channel_types"] == [
+        discord.ChannelType.forum.value,
+        discord.ChannelType.media.value,
+    ]
+    assert all(len(o["description"]) <= 100 for o in options)
     assert not (bot.intents.members or bot.intents.message_content or bot.intents.presences)
 
 
@@ -123,7 +155,12 @@ async def test_submission_parsed_from_a_discord_payload(bot, db):
 
 @pytest.mark.parametrize(
     "name, expected",
-    [("aar", None), ("aar-summary", texts.NO_SUBMISSIONS), ("aar-reopen", texts.NOT_CLOSED)],
+    [
+        ("aar", None),
+        ("aar-summary", texts.NO_SUBMISSIONS),
+        ("aar-reopen", texts.NOT_CLOSED),
+        ("aar-reset", texts.SETTINGS_CLEARED),
+    ],
 )
 async def test_slash_commands_reach_their_handlers(bot, name, expected):
     interaction = make_interaction(make_thread(), admin=True)
@@ -134,23 +171,29 @@ async def test_slash_commands_reach_their_handlers(bot, name, expected):
         assert reply(interaction) == expected
 
 
-async def test_startup_registers_commands_on_the_forum_server(bot, monkeypatch):
-    forum = MagicMock(spec=discord.ForumChannel)
-    forum.guild.id = 7
-    monkeypatch.setattr(bot, "fetch_channel", AsyncMock(return_value=forum))
-    sync = AsyncMock(return_value=[1, 2, 3])
+async def test_startup_registers_global_commands(bot, monkeypatch):
+    sync = AsyncMock(return_value=[1] * 6)
     monkeypatch.setattr(bot.tree, "sync", sync)
     await bot.setup_hook()
-    assert sync.await_args.kwargs["guild"].id == 7
-    assert len(bot.tree.get_commands(guild=discord.Object(id=7))) == 3
+    sync.assert_awaited_once_with()  # no guild argument: global
     assert len(bot.persistent_views) == 1
 
 
-async def test_startup_rejects_a_channel_that_is_not_a_forum(bot, monkeypatch):
-    channel = MagicMock(spec=discord.TextChannel)
-    monkeypatch.setattr(bot, "fetch_channel", AsyncMock(return_value=channel))
-    with pytest.raises(RuntimeError, match="not point to a forum"):
-        await bot.setup_hook()
+async def test_old_server_only_commands_are_removed(bot, monkeypatch):
+    old, clean, broken = (discord.Object(id=i) for i in (1, 2, 3))
+
+    async def fetch(guild):
+        if guild is broken:
+            raise discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "no access")
+        return ["old command"] if guild is old else []
+
+    sync = AsyncMock()
+    monkeypatch.setattr(type(bot), "guilds", [broken, old, clean])
+    monkeypatch.setattr(bot.tree, "fetch_commands", fetch)
+    monkeypatch.setattr(bot.tree, "sync", sync)
+    await bot.remove_server_commands()
+    sync.assert_awaited_once_with(guild=old)
+    assert bot.tree.get_commands(guild=old) == []
 
 
 async def test_form_opened_before_closing_cannot_be_submitted(bot, db):
@@ -297,7 +340,7 @@ async def test_failed_post_can_be_retried(bot, db):
 
 
 async def test_new_thread_gets_one_button_with_role_ping(bot, db):
-    bot.config = replace(bot.config, ping_role_id=42)
+    db.save_settings(GUILD_ID, FORUM_ID, ping_role_id=42)
     thread = make_thread()
     await bot.on_thread_create(thread)
     await bot.on_thread_create(thread)

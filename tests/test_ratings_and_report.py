@@ -89,19 +89,14 @@ def test_long_analysis_is_split():
     assert_within_discord_limits(embeds)
 
 
-def test_config_requires_token_and_forum():
+def test_config_requires_only_the_token():
     with pytest.raises(ConfigError, match="DISCORD_TOKEN"):
         Config.from_env({})
-    with pytest.raises(ConfigError, match="AAR_FORUM_CHANNEL_ID"):
-        Config.from_env({"DISCORD_TOKEN": "t"})
-    with pytest.raises(ConfigError, match="numeric"):
-        Config.from_env({"DISCORD_TOKEN": "t", "AAR_FORUM_CHANNEL_ID": "abc"})
+    assert Config.from_env({"DISCORD_TOKEN": "t"}).database_path == "data/aar.sqlite3"
 
 
 def test_config_defaults_and_secrets_hidden_from_repr():
-    config = Config.from_env(
-        {"DISCORD_TOKEN": "secret-t", "AAR_FORUM_CHANNEL_ID": "5", "OPENROUTER_API_KEY": "secret-k"}
-    )
+    config = Config.from_env({"DISCORD_TOKEN": "secret-t", "OPENROUTER_API_KEY": "secret-k"})
     assert config.openrouter_base_url == "https://openrouter.ai/api/v1"
     assert config.ai_enabled is False  # no model chosen
     assert "secret" not in repr(config)

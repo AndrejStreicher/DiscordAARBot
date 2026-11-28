@@ -30,13 +30,12 @@ in
       type = lib.types.attrsOf lib.types.str;
       default = { };
       example = {
-        AAR_FORUM_CHANNEL_ID = "123456789012345678";
-        AAR_MANAGER_ROLE_ID = "123456789012345678";
         OPENROUTER_MODEL = "vendor/model-name";
       };
       description = ''
-        Non-secret environment variables. Write Discord IDs as strings. These
-        end up in the world-readable Nix store, so secrets are rejected here.
+        Non-secret environment variables. These end up in the world-readable Nix
+        store, so secrets are rejected here. Channels and roles are not set here:
+        each server's admins use /aar-setup in Discord.
       '';
     };
   };

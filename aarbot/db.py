@@ -19,7 +19,18 @@ _RATING_COLUMNS = ",\n    ".join(
     for key in _RATING_KEYS
 )
 
+# Every statement is "IF NOT EXISTS": running this on an older database adds the
+# tables it lacks and leaves the data alone. Changing an existing table would
+# need a real migration.
 SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS guild_settings (
+    guild_id         INTEGER PRIMARY KEY,
+    forum_channel_id INTEGER NOT NULL,
+    manager_role_id  INTEGER,
+    ping_role_id     INTEGER,
+    updated_at       TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS missions (
     thread_id        INTEGER PRIMARY KEY,
     channel_id       INTEGER NOT NULL,
@@ -66,6 +77,39 @@ class Database:
 
     def close(self) -> None:
         self._conn.close()
+
+    # Server settings
+
+    def get_settings(self, guild_id: int) -> sqlite3.Row | None:
+        return self._conn.execute(
+            "SELECT * FROM guild_settings WHERE guild_id = ?", (guild_id,)
+        ).fetchone()
+
+    def save_settings(
+        self,
+        guild_id: int,
+        forum_channel_id: int,
+        manager_role_id: int | None = None,
+        ping_role_id: int | None = None,
+    ) -> None:
+        """Replace the server's settings. An omitted role is cleared."""
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO guild_settings "
+                "(guild_id, forum_channel_id, manager_role_id, ping_role_id, updated_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (guild_id, forum_channel_id, manager_role_id, ping_role_id, _now()),
+            )
+
+    def delete_settings(self, guild_id: int) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM guild_settings WHERE guild_id = ?", (guild_id,)
+            )
+        return cursor.rowcount == 1
+
+    def count_settings(self) -> int:
+        return self._conn.execute("SELECT COUNT(*) FROM guild_settings").fetchone()[0]
 
     # Missions
 
