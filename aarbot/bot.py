@@ -20,11 +20,11 @@ _STARTER_MESSAGE_MISSING = 40058
 
 # Permissions the bot needs in the forum: (discord.py flag, name shown in Discord).
 REQUIRED_PERMISSIONS = (
-    ("view_channel", texts.PERMISSION_VIEW_CHANNEL),
-    ("send_messages_in_threads", texts.PERMISSION_SEND_IN_THREADS),
-    ("embed_links", texts.PERMISSION_EMBED_LINKS),
-    ("read_message_history", texts.PERMISSION_READ_HISTORY),
-    ("manage_threads", texts.PERMISSION_MANAGE_THREADS),
+    ("view_channel", "View Channel"),
+    ("send_messages_in_threads", "Send Messages in Threads"),
+    ("embed_links", "Embed Links"),
+    ("read_message_history", "Read Message History"),
+    ("manage_threads", "Manage Threads"),
 )
 
 
@@ -77,11 +77,6 @@ class AARBot(discord.Client):
     def _setup_command(self) -> app_commands.Command:
         @app_commands.describe(
             forum=texts.OPTION_FORUM, manager=texts.OPTION_MANAGER, ping=texts.OPTION_PING
-        )
-        @app_commands.rename(
-            forum=texts.OPTION_FORUM_NAME,
-            manager=texts.OPTION_MANAGER_NAME,
-            ping=texts.OPTION_PING_NAME,
         )
         @app_commands.default_permissions(administrator=True)
         async def run(
