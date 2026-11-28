@@ -10,6 +10,17 @@ CMD_RESET = "Smazat nastavení bota na tomto serveru"
 OPTION_FORUM = "Fórum, kde každý příspěvek je jedna mise"
 OPTION_MANAGER = "Role, která smí uzavírat hodnocení (správci serveru smí vždy)"
 OPTION_PING = "Role, která se označí u nové mise"
+# Option names: lowercase and without spaces, as Discord requires.
+OPTION_FORUM_NAME = "fórum"
+OPTION_MANAGER_NAME = "správce"
+OPTION_PING_NAME = "označení"
+
+# Discord permission names
+PERMISSION_VIEW_CHANNEL = "Zobrazit kanál"
+PERMISSION_SEND_IN_THREADS = "Posílat zprávy ve vláknech"
+PERMISSION_EMBED_LINKS = "Vkládat odkazy"
+PERMISSION_READ_HISTORY = "Číst historii zpráv"
+PERMISSION_MANAGE_THREADS = "Spravovat vlákna"
 
 # Server setup
 NOT_SET_UP = (
@@ -61,7 +72,7 @@ SUMMARY_RUNNING = "Report se právě vytváří, počkejte prosím."
 SUMMARY_DONE = "Report je zveřejněný a příspěvek uzavřený a uzamčený."
 SUMMARY_NOT_LOCKED = (
     "Report je zveřejněný a hodnocení uzavřené, ale příspěvek se nepodařilo uzamknout. "
-    "Dejte botovi oprávnění Manage Threads, nebo příspěvek uzamkněte ručně."
+    f"Dejte botovi oprávnění {PERMISSION_MANAGE_THREADS}, nebo příspěvek uzamkněte ručně."
 )
 SUMMARY_POST_FAILED = (
     "Hodnocení je uzavřené, ale report se nepodařilo celý odeslat. "
@@ -70,7 +81,7 @@ SUMMARY_POST_FAILED = (
 REOPENED = "Hodnocení je znovu otevřené a příspěvek odemčený. Uložené odpovědi zůstaly zachované."
 REOPENED_STILL_LOCKED = (
     "Hodnocení je znovu otevřené, ale příspěvek se nepodařilo odemknout. "
-    "Dejte botovi oprávnění Manage Threads, nebo příspěvek odemkněte ručně."
+    f"Dejte botovi oprávnění {PERMISSION_MANAGE_THREADS}, nebo příspěvek odemkněte ručně."
 )
 NOT_CLOSED = "Hodnocení této mise není uzavřené."
 UNEXPECTED_ERROR = "Něco se pokazilo. Zkuste to prosím znovu."

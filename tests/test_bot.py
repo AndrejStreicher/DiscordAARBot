@@ -103,9 +103,9 @@ def test_commands_and_intents(bot):
         assert str(payload["default_member_permissions"]) == (admin_only if hidden else "None")
     options = payloads["aar-setup"]["options"]
     assert [(o["name"], o["required"]) for o in options] == [
-        ("forum", True),
-        ("manager", False),
-        ("ping", False),
+        ("fórum", True),
+        ("správce", False),
+        ("označení", False),
     ]
     # discord.py counts media channels, which also consist of posts, as forums.
     assert options[0]["channel_types"] == [

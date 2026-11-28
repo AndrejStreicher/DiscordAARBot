@@ -4,6 +4,7 @@ Each embed returned here is sent as its own message, which keeps every message
 within Discord's limits (4096 characters of description, 6000 per message).
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
@@ -16,6 +17,8 @@ from .ratings import CATEGORIES, Category, Statistics
 DESCRIPTION_LIMIT = 4000
 TITLE_LIMIT = 256
 COLOUR = discord.Colour.dark_green()
+# A "[" preceded by no backslash, or by pairs of them (which escape each other).
+_UNESCAPED_BRACKET = re.compile(r"(?<!\\)((?:\\\\)*)\[")
 
 
 def _score(value: Decimal) -> str:
@@ -30,7 +33,11 @@ def _names(categories: Sequence[Category], stats: Statistics) -> str:
 
 def _safe(text: str) -> str:
     """Neutralise Markdown, masked links and mentions in untrusted text."""
-    return discord.utils.escape_mentions(discord.utils.escape_markdown(text))
+    escaped = discord.utils.escape_markdown(text)
+    # escape_markdown misses some masked links (a second one right after another,
+    # or one next to a URL), so escape every "[" that is not escaped already.
+    escaped = _UNESCAPED_BRACKET.sub(r"\1\\[", escaped)
+    return discord.utils.escape_mentions(escaped)
 
 
 def _split_block(block: str, limit: int) -> list[str]:

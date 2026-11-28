@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 
 import pytest
@@ -91,8 +92,33 @@ def test_comments_cannot_inject_mentions_or_links():
         assert "\\[klik]" in embed.description
 
 
-def test_longest_possible_player_post_fits():
-    submission = ratings() | {"user_name": "N" * 32, "comment": "*" * 1000}
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[a](https://one.test)[b](https://two.test)",
+        "[a\n](https://example.test)",
+        "[[a](https://one.test)](https://two.test)",
+        "<https://one.test>[a](https://two.test)",
+        "https://one.test/[a](https://two.test)",
+        "\\[a](https://example.test)",
+        "\\\\[a](https://example.test)",
+        "https://one.test/\\\\[a](https://two.test)",
+    ],
+)
+def test_every_link_bracket_is_escaped(text):
+    submission = ratings() | {"user_name": "A", "comment": text}
+    analysis = Analysis([text], [text], [text], [text], text)
+    embeds = [report.submission_embed(submission), *report.analysis_embeds(analysis)]
+    for embed in embeds:
+        # A bracket is literal only after an odd number of backslashes.
+        brackets = re.findall(r"(\\*)\[", embed.description)
+        assert brackets
+        assert all(len(backslashes) % 2 == 1 for backslashes in brackets)
+
+
+@pytest.mark.parametrize("comment", ["*" * 1000, "[" * 1000])
+def test_longest_possible_player_post_fits(comment):
+    submission = ratings() | {"user_name": "N" * 32, "comment": comment}
     embed = report.submission_embed(submission)
     assert len(embed.description) <= 4096 and len(embed) <= 6000
 

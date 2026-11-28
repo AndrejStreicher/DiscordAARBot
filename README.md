@@ -99,14 +99,14 @@ Once the bot is running (step 6 or the deployment sections below), an admin of
 each server runs:
 
 ```
-/aar-setup forum:#feedback manager:@Mission-makers ping:@Players
+/aar-setup fórum:#feedback správce:@Mission-makers označení:@Players
 ```
 
 | Option | Required | Meaning |
 |---|---|---|
-| `forum` | yes | Forum channel where each post is one mission |
-| `manager` | no | Role allowed to use `/aar-summary` and `/aar-reopen`; admins always can |
-| `ping` | no | Role pinged when a new mission post appears |
+| `fórum` | yes | Forum channel where each post is one mission |
+| `správce` | no | Role allowed to use `/aar-summary` and `/aar-reopen`; admins always can |
+| `označení` | no | Role pinged when a new mission post appears |
 
 Running `/aar-setup` again replaces all three settings, so a role you leave out is
 removed. The reply warns you if the bot lacks a permission in the forum. For the
