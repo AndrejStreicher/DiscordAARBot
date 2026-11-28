@@ -109,7 +109,8 @@ async def test_setup_warns_about_missing_permissions(fresh_bot, db):
     forum = make_forum(permissions=discord.Permissions(view_channel=True))
     await fresh_bot.configure(interaction, forum, ping=make_role(2, mentionable=False))
     message = reply(interaction)
-    assert "Embed Links" in message and "View Channel" not in message
+    assert "Embed Links" in message and "Manage Threads" in message
+    assert "View Channel" not in message
     assert texts.PING_NOT_MENTIONABLE in message
     assert db.get_settings(GUILD_ID) is not None  # saved despite the warnings
 

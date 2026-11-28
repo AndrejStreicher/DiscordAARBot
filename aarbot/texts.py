@@ -2,8 +2,8 @@
 
 # Commands
 CMD_AAR = "Ohodnotit tuto misi"
-CMD_SUMMARY = "Uzavřít hodnocení mise a zveřejnit report"
-CMD_REOPEN = "Znovu otevřít hodnocení mise"
+CMD_SUMMARY = "Uzavřít hodnocení, zveřejnit report a uzamknout příspěvek"
+CMD_REOPEN = "Znovu otevřít hodnocení mise a odemknout příspěvek"
 CMD_SETUP = "Nastavit bota na tomto serveru (nevyplněné role se zruší)"
 CMD_SETTINGS = "Zobrazit nastavení bota na tomto serveru"
 CMD_RESET = "Smazat nastavení bota na tomto serveru"
@@ -58,12 +58,20 @@ ALREADY_SUMMARIZED = (
     "Report už byl zveřejněn. Pokud ho chcete vytvořit znovu, použijte nejdřív `/aar-reopen`."
 )
 SUMMARY_RUNNING = "Report se právě vytváří, počkejte prosím."
-SUMMARY_DONE = "Hodnocení je uzavřené a report zveřejněný."
+SUMMARY_DONE = "Report je zveřejněný a příspěvek uzavřený a uzamčený."
+SUMMARY_NOT_LOCKED = (
+    "Report je zveřejněný a hodnocení uzavřené, ale příspěvek se nepodařilo uzamknout. "
+    "Dejte botovi oprávnění Manage Threads, nebo příspěvek uzamkněte ručně."
+)
 SUMMARY_POST_FAILED = (
     "Hodnocení je uzavřené, ale report se nepodařilo celý odeslat. "
     "Zkontrolujte oprávnění bota a spusťte `/aar-summary` znovu."
 )
-REOPENED = "Hodnocení je znovu otevřené. Uložené odpovědi zůstaly zachované."
+REOPENED = "Hodnocení je znovu otevřené a příspěvek odemčený. Uložené odpovědi zůstaly zachované."
+REOPENED_STILL_LOCKED = (
+    "Hodnocení je znovu otevřené, ale příspěvek se nepodařilo odemknout. "
+    "Dejte botovi oprávnění Manage Threads, nebo příspěvek odemkněte ručně."
+)
 NOT_CLOSED = "Hodnocení této mise není uzavřené."
 UNEXPECTED_ERROR = "Něco se pokazilo. Zkuste to prosím znovu."
 

@@ -55,6 +55,7 @@ def make_thread(thread_id=1, parent_id=FORUM_ID, name="OP Test", guild_id=GUILD_
         side_effect=lambda i: posts.setdefault(i, MagicMock(edit=AsyncMock()))
     )
     thread.posts = posts
+    thread.edit = AsyncMock()
     return thread
 
 

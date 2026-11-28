@@ -337,6 +337,65 @@ async def test_summary_then_reopen_cycle(bot, db):
     assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
 
 
+def edits(thread):
+    return [
+        {k: v for k, v in c.kwargs.items() if k != "reason"} for c in thread.edit.await_args_list
+    ]
+
+
+async def test_summary_locks_then_closes_the_post_and_reopen_undoes_it(bot):
+    thread = make_thread()
+    await submit(bot, thread)
+    interaction = make_interaction(thread, admin=True)
+    order = []
+    send = thread.send.side_effect
+    thread.send.side_effect = lambda *a, **k: order.append("report") or send(*a, **k)
+    thread.edit.side_effect = lambda **k: order.append("lock" if "locked" in k else "close")
+    interaction.followup.send.side_effect = lambda *a, **k: order.append("reply")
+
+    await bot.summarize_mission(interaction)
+    assert order[-3:] == ["lock", "reply", "close"] and "report" in order[:-3]
+    assert edits(thread) == [{"locked": True}, {"archived": True}]
+
+    thread.edit.reset_mock(side_effect=True)
+    reopened = make_interaction(thread, admin=True)
+    await bot.reopen_mission(reopened)
+    assert reply(reopened) == texts.REOPENED
+    assert edits(thread) == [{"locked": False, "archived": False}]
+
+
+async def test_post_is_closed_even_if_the_private_reply_fails(bot):
+    thread = make_thread()
+    await submit(bot, thread)
+    interaction = make_interaction(thread, admin=True)
+    interaction.followup.send.side_effect = http_error(discord.NotFound, 404)
+    with pytest.raises(discord.NotFound):
+        await bot.summarize_mission(interaction)
+    assert edits(thread)[-1] == {"archived": True}
+
+
+async def test_missing_manage_threads_still_posts_the_report(bot, db):
+    thread = make_thread()
+    await submit(bot, thread)
+    thread.edit.side_effect = http_error(discord.Forbidden, 403)
+    assert reply(await summarize(bot, thread)) == texts.SUMMARY_NOT_LOCKED
+    assert db.get_mission(1)["report_posted_at"]
+    assert edits(thread) == [{"locked": True}]  # no attempt to close it
+
+    reopened = make_interaction(thread, admin=True)
+    await bot.reopen_mission(reopened)
+    assert reply(reopened) == texts.REOPENED_STILL_LOCKED
+    assert db.get_mission(1)["status"] == "open"
+
+
+async def test_post_is_not_locked_when_the_report_fails(bot):
+    thread = make_thread()
+    await submit(bot, thread)
+    thread.send.side_effect = http_error(discord.Forbidden, 403)
+    await summarize(bot, thread)
+    thread.edit.assert_not_awaited()
+
+
 async def test_summary_only_includes_its_own_mission(bot):
     one, two = make_thread(1, name="OP One"), make_thread(2, name="OP Two")
     await submit(bot, one, comment="jen-jedna")

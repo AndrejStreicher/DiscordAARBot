@@ -26,14 +26,15 @@ their own forum and roles inside Discord.
 3. The bot posts the ratings and comment in the mission post, under the player's
    name. Submitting again while the mission is open edits that message; the form
    comes prefilled. Everyone can still chat in the post as before.
-4. A manager runs `/aar-summary` in the post. The mission closes and the bot posts
-   the averages and an AI analysis of the comments.
+4. A manager runs `/aar-summary` in the post. The mission closes, the bot posts
+   the averages and an AI analysis of the comments, and then locks and closes the
+   forum post. After that, only members with **Manage Threads** can reply.
 
 | Command | Who | What it does |
 |---|---|---|
 | `/aar` | Everyone | Opens the rating form |
-| `/aar-summary` | Admins, manager role | Closes the mission and posts the report |
-| `/aar-reopen` | Admins, manager role | Accepts submissions again; nothing is deleted |
+| `/aar-summary` | Admins, manager role | Posts the report, then locks and closes the post |
+| `/aar-reopen` | Admins, manager role | Unlocks the post and accepts submissions again; nothing is deleted |
 | `/aar-setup` | Admins | Sets this server's forum and roles |
 | `/aar-settings` | Admins | Shows this server's settings |
 | `/aar-reset` | Admins | Removes this server's settings; ratings are kept |
@@ -74,7 +75,7 @@ Copy the **Application ID** from the **General Information** page into this link
 and open it. Repeat for each server you want the bot in:
 
 ```
-https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=274877989888
+https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=292057859072
 ```
 
 | OAuth2 scope | Why |
@@ -88,6 +89,7 @@ https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applicat
 | Send Messages in Threads | Post the button, ratings and summary |
 | Embed Links | Show ratings and the summary |
 | Read Message History | Work inside existing posts |
+| Manage Threads | Lock and close a post after the summary, and undo it |
 
 If the forum is private, also allow the bot's role in the channel's permissions.
 
@@ -126,6 +128,10 @@ manager role every time, so nothing more is required. They still appear in
 everyone's command list. To hide them, go to **Server Settings → Integrations**,
 select the bot, and limit them to the roles you want. This only narrows access: a
 user must pass both Discord's setting and the bot's own check.
+
+Discord does not let ordinary members post in a locked thread, which is likely to
+include running commands there. If your manager role should be able to use
+`/aar-reopen`, give it **Manage Threads** in the forum.
 
 ### 5. Get an OpenRouter key and pick a model
 
@@ -361,6 +367,9 @@ registered.
   removed, so delete them by hand if you see duplicates.
 - Once a report is posted, use `/aar-reopen` before creating it again. The old
   report stays in the post.
+- If the bot lacks **Manage Threads**, the report is still posted and the bot says
+  that it could not lock the post. Bots invited before this feature need the
+  permission added to their role.
 - At most 60,000 characters of comments are sent to the AI. Beyond that, the
   longest comments are shortened for the analysis only.
 

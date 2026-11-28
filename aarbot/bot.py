@@ -24,6 +24,7 @@ REQUIRED_PERMISSIONS = (
     ("send_messages_in_threads", "Send Messages in Threads"),
     ("embed_links", "Embed Links"),
     ("read_message_history", "Read Message History"),
+    ("manage_threads", "Manage Threads"),
 )
 
 
@@ -148,6 +149,16 @@ class AARBot(discord.Client):
             and isinstance(user, discord.Member)
             and user.get_role(role_id) is not None
         )
+
+    @staticmethod
+    async def _edit_thread(thread: discord.Thread, **changes: bool) -> bool:
+        """Lock or close a post. Needs the Manage Threads permission."""
+        try:
+            await thread.edit(**changes, reason="AAR")
+        except discord.HTTPException as error:
+            log.error("Could not change thread %s to %s: %s", thread.id, changes, error)
+            return False
+        return True
 
     def _register_mission(self, thread: discord.Thread):
         return self.db.ensure_mission(thread.id, thread.parent_id, thread.name)
@@ -278,12 +289,18 @@ class AARBot(discord.Client):
                     await thread.send(embed=embed)
             except discord.HTTPException as error:
                 log.error("Could not post the report in thread %s: %s", thread.id, error)
-                result = texts.SUMMARY_POST_FAILED
-            else:
-                self.db.mark_report_posted(thread.id)
-                log.info("Report posted in thread %s", thread.id)
-                result = texts.SUMMARY_DONE
-            await interaction.followup.send(result, ephemeral=True)
+                await interaction.followup.send(texts.SUMMARY_POST_FAILED, ephemeral=True)
+                return
+            self.db.mark_report_posted(thread.id)
+            log.info("Report posted in thread %s", thread.id)
+            locked = await self._edit_thread(thread, locked=True)
+            result = texts.SUMMARY_DONE if locked else texts.SUMMARY_NOT_LOCKED
+            try:
+                await interaction.followup.send(result, ephemeral=True)
+            finally:
+                # Closed last: replying inside an already closed post can fail.
+                if locked:
+                    await self._edit_thread(thread, archived=True)
         finally:
             self._summarizing.discard(thread.id)
 
@@ -335,7 +352,8 @@ class AARBot(discord.Client):
             await self._tell(interaction, texts.NOT_CLOSED)
             return
         log.info("Thread %s reopened", thread.id)
-        await self._tell(interaction, texts.REOPENED)
+        unlocked = await self._edit_thread(thread, locked=False, archived=False)
+        await self._tell(interaction, texts.REOPENED if unlocked else texts.REOPENED_STILL_LOCKED)
 
     # /aar-setup, /aar-settings, /aar-reset
 
