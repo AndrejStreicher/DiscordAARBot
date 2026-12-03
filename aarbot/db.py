@@ -21,8 +21,7 @@ _RATING_COLUMNS = ",\n    ".join(
 
 # Every statement is "IF NOT EXISTS": running this on an older database adds the
 # tables it lacks and leaves the data alone. Columns added to an existing table
-# are listed in ADDED_COLUMNS. Databases from older versions keep their unused
-# "comment" column (it has a default, so inserts still work).
+# are listed in ADDED_COLUMNS.
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS guild_settings (
     guild_id         INTEGER PRIMARY KEY,
@@ -49,6 +48,7 @@ CREATE TABLE IF NOT EXISTS submissions (
     user_id      INTEGER NOT NULL,
     user_name    TEXT NOT NULL,
     {_RATING_COLUMNS},
+    comment      TEXT NOT NULL DEFAULT '',
     submitted_at TEXT NOT NULL,
     message_id   INTEGER,
     published    INTEGER NOT NULL DEFAULT 0,
@@ -188,7 +188,11 @@ class Database:
         user_name: str,
         ratings: dict[str, int],
     ) -> SaveResult:
-        """Insert or replace a user's submission, only while the mission is open."""
+        """Insert or replace a user's ratings, only while the mission is open.
+
+        The ``comment`` column is not touched: it only holds comments written in
+        the form of an earlier version, and a new rating must not erase them.
+        """
         mission = self.get_mission(thread_id)
         if mission is None or mission["status"] != "open":
             return SaveResult.CLOSED

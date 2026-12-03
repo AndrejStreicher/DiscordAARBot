@@ -40,7 +40,7 @@ async def reply_error(interaction: discord.Interaction) -> None:
 
 
 class RatingModal(ui.Modal):
-    """The form, prefilled when the user has already submitted."""
+    """The ratings form, prefilled when the user has already submitted."""
 
     def __init__(self, bot: "AARBot", thread_id: int, existing: Mapping | None = None):
         super().__init__(title=texts.FORM_TITLE)
@@ -57,8 +57,6 @@ class RatingModal(ui.Modal):
             self.add_item(
                 ui.Label(text=category.label, description=category.description, component=select)
             )
-        # Comments are no longer asked for here: the report reads them from the
-        # thread. The room left by the old comment box is deliberately empty.
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await self.bot.submit(

@@ -47,7 +47,7 @@ def test_no_submissions_is_an_error():
 
 
 def test_statistics_embed_uses_czech_decimals():
-    embed = report.statistics_embed("X" * 300, stats_module.calculate([ratings()]))
+    embed = report.statistics_embed("X" * 300, stats_module.calculate([ratings()]), 0)
     assert len(embed.title) <= 256
     assert "8,0/10" in str(embed.to_dict())
 
@@ -58,23 +58,36 @@ def assert_within_discord_limits(embeds):
         assert len(embed) <= 6000
 
 
-def test_many_long_items_are_split_without_loss():
-    items = [f"start{i} " + "slovo " * 160 + f"end{i}" for i in range(60)]
-    embeds = report.analysis_embeds(Analysis(items, [], [], [], "d"))
+def test_many_long_comments_are_split_without_loss():
+    submissions = [
+        {
+            "user_name": f"Player{i}",
+            "comment": f"start{i} " + "slovo " * 160 + f"end{i}",
+            "published": 0,
+        }
+        for i in range(60)
+    ]
+    embeds = report.comment_embeds(submissions)
     assert len(embeds) > 1
     assert_within_discord_limits(embeds)
     text = " ".join(e.description for e in embeds)
     assert all(f"start{i} " in text and f"end{i}" in text for i in range(60))
 
 
-@pytest.mark.parametrize("text", ["x" * 12000, "*" * 12000, "a\n" * 6000])
-def test_text_without_spaces_or_with_escapes_still_fits(text):
-    assert_within_discord_limits(report.analysis_embeds(Analysis([text], [], [], [], text)))
+@pytest.mark.parametrize("comment", ["x" * 12000, "*" * 12000, "a\n" * 6000])
+def test_text_without_spaces_or_with_escapes_still_fits(comment):
+    submission = {"user_name": "A", "comment": comment, "published": 0}
+    assert_within_discord_limits(report.comment_embeds([submission]))
 
 
-def test_analysis_cannot_inject_mentions_or_links():
-    text = "@everyone [klik](https://example.test)"
-    for embed in report.analysis_embeds(Analysis([text], [text], [text], [text], text)):
+def test_comments_cannot_inject_mentions_or_links():
+    submission = ratings() | {
+        "user_name": "A",
+        "comment": "@everyone [klik](https://example.test)",
+        "published": 0,
+    }
+    [listed] = report.comment_embeds([submission])
+    for embed in (listed, report.submission_embed(submission)):
         assert "@everyone" not in embed.description
         assert "\\[klik]" in embed.description
 
@@ -93,17 +106,21 @@ def test_analysis_cannot_inject_mentions_or_links():
     ],
 )
 def test_every_link_bracket_is_escaped(text):
+    submission = ratings() | {"user_name": "A", "comment": text}
     analysis = Analysis([text], [text], [text], [text], text)
-    for embed in report.analysis_embeds(analysis):
+    embeds = [report.submission_embed(submission), *report.analysis_embeds(analysis)]
+    for embed in embeds:
         # A bracket is literal only after an odd number of backslashes.
         brackets = re.findall(r"(\\*)\[", embed.description)
         assert brackets
         assert all(len(backslashes) % 2 == 1 for backslashes in brackets)
 
 
-def test_longest_possible_player_post_fits():
-    embed = report.submission_embed(ratings() | {"user_name": "N" * 32})
-    assert len(embed) <= 6000 and "description" not in embed.to_dict()
+@pytest.mark.parametrize("comment", ["*" * 1000, "[" * 1000])
+def test_longest_possible_player_post_fits(comment):
+    submission = ratings() | {"user_name": "N" * 32, "comment": comment}
+    embed = report.submission_embed(submission)
+    assert len(embed.description) <= 4096 and len(embed) <= 6000
 
 
 def test_long_analysis_is_split():

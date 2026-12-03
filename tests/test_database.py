@@ -4,7 +4,7 @@ import pytest
 
 from aarbot.db import Database, SaveResult
 
-from .conftest import ratings
+from .conftest import add_legacy_comment, ratings
 
 
 def test_initialisation_is_repeatable_and_data_persists(tmp_path):
@@ -12,21 +12,24 @@ def test_initialisation_is_repeatable_and_data_persists(tmp_path):
     first = Database(path)
     first.ensure_mission(1, 100, "OP One")
     first.save_submission(1, 10, "A", ratings())
+    add_legacy_comment(first, 1, 10, "ok")
     first.close()
 
     second = Database(path)
     assert second.get_mission(1)["title"] == "OP One"
-    assert second.get_submission(1, 10)["design"] == 8
+    assert second.get_submission(1, 10)["comment"] == "ok"
     second.close()
 
 
 def test_resubmitting_replaces_the_entry(db):
     db.ensure_mission(1, 100, "OP One")
     assert db.save_submission(1, 10, "A", ratings(design=3)) is SaveResult.CREATED
+    add_legacy_comment(db, 1, 10, "old form")
     assert db.save_submission(1, 10, "A2", ratings(design=9)) is SaveResult.UPDATED
     rows = db.list_submissions(1)
     assert len(rows) == 1
-    assert (rows[0]["design"], rows[0]["user_name"]) == (9, "A2")
+    # A new rating replaces the old one but does not erase an older comment.
+    assert (rows[0]["design"], rows[0]["comment"], rows[0]["user_name"]) == (9, "old form", "A2")
 
 
 def test_unique_constraint_blocks_duplicates(db):
@@ -60,11 +63,11 @@ def test_missions_are_separate(db):
 
 def test_close_and_reopen_keep_submissions(db):
     db.ensure_mission(1, 100, "OP One")
-    db.save_submission(1, 10, "A", ratings())
+    db.save_submission(1, 10, "A", ratings(design=6))
     db.close_mission(1)
     db.mark_report_posted(1)
     assert db.get_mission(1)["closed_at"]
-    assert db.save_submission(1, 10, "A", ratings(design=1)) is SaveResult.CLOSED
+    assert db.save_submission(1, 10, "A", ratings(design=2)) is SaveResult.CLOSED
     assert db.save_submission(1, 11, "B", ratings()) is SaveResult.CLOSED
 
     assert db.reopen_mission(1) is True
@@ -75,7 +78,7 @@ def test_close_and_reopen_keep_submissions(db):
         None,
         None,
     )
-    assert [r["design"] for r in db.list_submissions(1)] == [8]
+    assert [r["design"] for r in db.list_submissions(1)] == [6]
 
 
 def test_ensure_mission_updates_title_but_not_status(db):

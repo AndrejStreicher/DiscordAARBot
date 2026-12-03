@@ -31,9 +31,10 @@ PING_NOT_MENTIONABLE = (
 # Prompt posted in every new mission thread
 PROMPT = (
     "**Jaká byla mise?** Ohodnoťte ji, zabere to jen chvilku. Funguje i příkaz `/aar`.\n"
-    "Vaše hodnocení se zveřejní v tomto vlákně pod vaším jménem. "
-    "Dokud je hodnocení otevřené, můžete svou odpověď změnit.\n"
-    "Komentáře napište sem do vlákna, bot je zahrne do vyhodnocení."
+    "Vaše hodnocení se zveřejní v tomto vlákně pod vaším jménem. Dokud je hodnocení "
+    "otevřené, můžete ho změnit.\n"
+    "Komentáře napište sem do vlákna jako obyčejné zprávy. Můžete jich napsat kolik "
+    "chcete a každý se započítá do rozboru mise."
 )
 RATE_BUTTON = "Ohodnotit misi"
 
@@ -77,7 +78,7 @@ UNEXPECTED_ERROR = "Něco se pokazilo. Zkuste to prosím znovu."
 # Report
 REPORT_TITLE = "VYHODNOCENÍ MISE — {title}"
 PARTICIPATION = "Účast"
-PARTICIPANT_COUNT = "Počet hodnocení: {count}"
+PARTICIPANT_COUNT = "Počet hodnocení: {count}\nPočet komentářů: {comments}"
 AVERAGES = "Průměrná hodnocení"
 OVERALL_SCORE = "Celkové skóre"
 OVERALL_NOTE = "Průměr kategorií: {categories}."
@@ -94,12 +95,14 @@ ASSESSMENT = "Celkové zhodnocení"
 NO_ITEMS = "Nic konkrétního."
 NO_THEMES = "Z komentářů nelze spolehlivě určit opakující se témata."
 AI_DISCLAIMER = "Vytvořeno pomocí AI, může obsahovat chyby."
-AI_FAILED = "Rozbor komentářů se nepodařilo vytvořit. Číselné výsledky tím nejsou dotčené."
-NO_COMMENTS = "V příspěvku nikdo nenapsal žádný komentář."
+AI_FAILED = (
+    "Rozbor komentářů se nepodařilo vytvořit. Číselné výsledky a komentáře tím nejsou dotčené."
+)
+NO_COMMENTS = "Nikdo neposlal písemný komentář."
 COMMENTS_UNREADABLE = (
-    "Komentáře v příspěvku se nepodařilo přečíst, rozbor proto nevznikl. "
-    "Zkontrolujte oprávnění bota (Read Message History) "
-    "a spusťte `/aar-reopen` a `/aar-summary` znovu."
+    "Komentáře z vlákna se nepodařilo přečíst, proto nejsou v rozboru. "
+    "Zkontrolujte botovi oprávnění Read Message History."
 )
 
+COMMENTS_TITLE = "Další komentáře hráčů"
 CONTINUED = "(pokračování)"

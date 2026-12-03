@@ -30,6 +30,12 @@ def main() -> int:
     except discord.LoginFailure:
         log.error("Discord rejected DISCORD_TOKEN")
         return 1
+    except discord.PrivilegedIntentsRequired:
+        log.error(
+            "Turn on Message Content Intent for the bot in the Discord Developer Portal "
+            "(Bot page, Privileged Gateway Intents)"
+        )
+        return 1
     except RuntimeError as error:
         log.error("%s", error)
         return 1

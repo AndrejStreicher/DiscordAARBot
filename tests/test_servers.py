@@ -8,7 +8,7 @@ import pytest
 
 from aarbot import texts
 from aarbot.bot import AARBot
-from aarbot.db import Database, SaveResult
+from aarbot.db import Database
 
 from .conftest import (
     FORUM_ID,
@@ -187,7 +187,5 @@ def test_database_from_the_first_release_is_upgraded(tmp_path):
     assert upgraded.get_settings(GUILD_ID) is None
     upgraded.save_settings(GUILD_ID, FORUM_ID)
     assert upgraded.get_mission(1)["title"] == "Old"
-    # The old comment column stays but is unused: saving still works without it.
-    assert upgraded.save_submission(1, 10, "A", ratings(design=2)) is SaveResult.UPDATED
-    assert upgraded.get_submission(1, 10)["design"] == 2
+    assert upgraded.get_submission(1, 10)["comment"] == "old comment"
     upgraded.close()
