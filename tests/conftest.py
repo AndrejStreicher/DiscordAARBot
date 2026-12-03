@@ -56,7 +56,25 @@ def make_thread(thread_id=1, parent_id=FORUM_ID, name="OP Test", guild_id=GUILD_
     )
     thread.posts = posts
     thread.edit = AsyncMock()
+    thread.messages = []  # what thread.history() yields, oldest first
+
+    async def history(**kwargs):
+        for message in thread.messages:
+            yield message
+
+    thread.history = MagicMock(side_effect=history)
     return thread
+
+
+def write(thread, text, author_id=10, bot=False, kind=discord.MessageType.default):
+    """Add a message from somebody to the thread's history."""
+    message = MagicMock(spec=discord.Message)
+    message.id = thread.id * 5000 + len(thread.messages)
+    message.content = text
+    message.type = kind
+    message.author = MagicMock(id=author_id, bot=bot)
+    thread.messages.append(message)
+    return message
 
 
 def make_interaction(

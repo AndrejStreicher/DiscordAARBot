@@ -8,7 +8,7 @@ import pytest
 
 from aarbot import texts
 from aarbot.bot import AARBot
-from aarbot.db import Database
+from aarbot.db import Database, SaveResult
 
 from .conftest import (
     FORUM_ID,
@@ -117,7 +117,7 @@ async def test_setup_warns_about_missing_permissions(fresh_bot, db):
 
 async def test_reset_keeps_submissions(bot, db):
     db.ensure_mission(1, FORUM_ID, "OP")
-    db.save_submission(1, 10, "A", ratings(), "kept")
+    db.save_submission(1, 10, "A", ratings())
     first, second = admin(), admin()
     await bot.reset_settings(first)
     await bot.reset_settings(second)
@@ -187,5 +187,7 @@ def test_database_from_the_first_release_is_upgraded(tmp_path):
     assert upgraded.get_settings(GUILD_ID) is None
     upgraded.save_settings(GUILD_ID, FORUM_ID)
     assert upgraded.get_mission(1)["title"] == "Old"
-    assert upgraded.get_submission(1, 10)["comment"] == "old comment"
+    # The old comment column stays but is unused: saving still works without it.
+    assert upgraded.save_submission(1, 10, "A", ratings(design=2)) is SaveResult.UPDATED
+    assert upgraded.get_submission(1, 10)["design"] == 2
     upgraded.close()

@@ -89,8 +89,7 @@ def _text_embeds(title: str, blocks: Sequence[str]) -> list[discord.Embed]:
 
 def submission_embed(submission: Mapping, avatar_url: str | None = None) -> discord.Embed:
     """One player's rating, as posted publicly in the mission thread."""
-    comment = submission["comment"]
-    embed = discord.Embed(description=_safe(comment) if comment else None, colour=COLOUR)
+    embed = discord.Embed(colour=COLOUR)
     # The author line is plain text in Discord, so the name needs no escaping.
     embed.set_author(name=submission["user_name"], icon_url=avatar_url)
     for category in CATEGORIES:
@@ -142,12 +141,3 @@ def analysis_embeds(analysis: Analysis) -> list[discord.Embed]:
 def notice_embed(message: str) -> discord.Embed:
     return discord.Embed(title=texts.ANALYSIS_TITLE, description=message, colour=COLOUR)
 
-
-def comment_embeds(submissions: Sequence[Mapping]) -> list[discord.Embed]:
-    """Comments that players cannot already read in their own posts."""
-    blocks = [
-        f"**{_safe(s['user_name'])}**\n{_safe(s['comment'])}"
-        for s in submissions
-        if s["comment"] and not s["published"]
-    ]
-    return _text_embeds(texts.COMMENTS_TITLE, blocks)

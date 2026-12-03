@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-COMMENT_MAX_LENGTH = 1000
 RATE_BUTTON_ID = "aar:rate"
 
 
@@ -58,27 +57,14 @@ class RatingModal(ui.Modal):
             self.add_item(
                 ui.Label(text=category.label, description=category.description, component=select)
             )
-
-        self.comment = ui.TextInput(
-            style=discord.TextStyle.paragraph,
-            required=False,
-            max_length=COMMENT_MAX_LENGTH,
-            default=(existing["comment"] or None) if existing else None,
-        )
-        self.add_item(
-            ui.Label(
-                text=texts.COMMENT_LABEL,
-                description=texts.COMMENT_DESCRIPTION,
-                component=self.comment,
-            )
-        )
+        # Comments are no longer asked for here: the report reads them from the
+        # thread. The room left by the old comment box is deliberately empty.
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await self.bot.submit(
             interaction,
             self.thread_id,
             {key: int(select.values[0]) for key, select in self.ratings.items()},
-            self.comment.value.strip(),
         )
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:

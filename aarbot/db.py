@@ -21,7 +21,8 @@ _RATING_COLUMNS = ",\n    ".join(
 
 # Every statement is "IF NOT EXISTS": running this on an older database adds the
 # tables it lacks and leaves the data alone. Columns added to an existing table
-# are listed in ADDED_COLUMNS.
+# are listed in ADDED_COLUMNS. Databases from older versions keep their unused
+# "comment" column (it has a default, so inserts still work).
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS guild_settings (
     guild_id         INTEGER PRIMARY KEY,
@@ -48,7 +49,6 @@ CREATE TABLE IF NOT EXISTS submissions (
     user_id      INTEGER NOT NULL,
     user_name    TEXT NOT NULL,
     {_RATING_COLUMNS},
-    comment      TEXT NOT NULL DEFAULT '',
     submitted_at TEXT NOT NULL,
     message_id   INTEGER,
     published    INTEGER NOT NULL DEFAULT 0,
@@ -187,7 +187,6 @@ class Database:
         user_id: int,
         user_name: str,
         ratings: dict[str, int],
-        comment: str,
     ) -> SaveResult:
         """Insert or replace a user's submission, only while the mission is open."""
         mission = self.get_mission(thread_id)
@@ -195,13 +194,12 @@ class Database:
             return SaveResult.CLOSED
         existed = self.get_submission(thread_id, user_id) is not None
 
-        columns = ["thread_id", "user_id", "user_name", *_RATING_KEYS, "comment", "submitted_at"]
+        columns = ["thread_id", "user_id", "user_name", *_RATING_KEYS, "submitted_at"]
         values = [
             thread_id,
             user_id,
             user_name,
             *(ratings[key] for key in _RATING_KEYS),
-            comment,
             _now(),
         ]
         updates = ", ".join(f"{column} = excluded.{column}" for column in columns[2:])

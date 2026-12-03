@@ -18,6 +18,7 @@ from .conftest import (
     make_thread,
     ratings,
     reply,
+    write,
 )
 
 ANALYSIS = openrouter.Analysis(["dobré"], ["horší"], ["téma"], ["rada"], "celkem fajn")
@@ -31,11 +32,10 @@ def no_real_waiting(monkeypatch):
     monkeypatch.setattr(openrouter, "summarize", summarize)
 
 
-def fill(modal, comment="Super", **values):
+def fill(modal, **values):
     """Set the form values the way Discord does on submit."""
     for key, value in ratings(**values).items():
         modal.ratings[key]._values = [str(value)]
-    modal.comment._value = comment
 
 
 async def open_form(bot, thread, **who):
@@ -44,10 +44,10 @@ async def open_form(bot, thread, **who):
     return interaction
 
 
-async def submit(bot, thread, user_id=10, comment="Super", **values):
+async def submit(bot, thread, user_id=10, **values):
     opened = await open_form(bot, thread, user_id=user_id)
     modal = opened.response.send_modal.await_args.args[0]
-    fill(modal, comment, **values)
+    fill(modal, **values)
     interaction = make_interaction(thread, user_id=user_id)
     await modal.on_submit(interaction)
     return interaction
@@ -73,7 +73,7 @@ def http_error(kind, status):
 
 async def test_form_fits_discord_limits(bot):
     payload = RatingModal(bot, 1).to_dict()
-    assert len(payload["components"]) == 5
+    assert len(payload["components"]) == 4  # the fifth place is free
     assert len(payload["title"]) <= 45
     for label in payload["components"]:
         assert len(label["label"]) <= 45 and len(label["description"]) <= 100
@@ -113,7 +113,8 @@ def test_commands_and_intents(bot):
         discord.ChannelType.media.value,
     ]
     assert all(len(o["description"]) <= 100 for o in options)
-    assert not (bot.intents.members or bot.intents.message_content or bot.intents.presences)
+    assert bot.intents.message_content  # needed to read the comments in a thread
+    assert not (bot.intents.members or bot.intents.presences)
 
 
 @pytest.mark.parametrize("method", ["open_form", "summarize_mission", "reopen_mission"])
@@ -129,10 +130,10 @@ async def test_commands_only_work_in_the_configured_forum(bot, db, method, chann
 
 async def test_submission_is_posted_in_the_thread(bot, db):
     thread = make_thread()
-    assert reply(await submit(bot, thread, design=4, comment="Dobrá mise")) == texts.SAVED
+    assert reply(await submit(bot, thread, design=4)) == texts.SAVED
     [post] = sent_embeds(thread)
     assert post["author"]["name"] == "Player"
-    assert post["description"] == "Dobrá mise"
+    assert "description" not in post
     assert [(f["name"], f["value"]) for f in post["fields"]] == [
         ("Design mise", "**4/10**"),
         ("Nepřátelé", "**7/10**"),
@@ -143,13 +144,6 @@ async def test_submission_is_posted_in_the_thread(bot, db):
     assert (row["message_id"], row["published"]) == (1000, 1)
 
 
-async def test_post_without_a_comment_has_only_ratings(bot):
-    thread = make_thread()
-    await submit(bot, thread, comment="")
-    [post] = sent_embeds(thread)
-    assert "description" not in post and len(post["fields"]) == 4
-
-
 async def test_resubmitting_edits_the_same_post(bot, db):
     thread = make_thread()
     await submit(bot, thread, design=4)
@@ -157,7 +151,6 @@ async def test_resubmitting_edits_the_same_post(bot, db):
     opened = await open_form(bot, thread)
     modal = opened.response.send_modal.await_args.args[0]
     assert [o.value for o in modal.ratings["design"].options if o.default] == ["4"]
-    assert modal.comment.default == "Super"
 
     assert reply(await submit(bot, thread, design=9)) == texts.UPDATED
     assert thread.send.await_count == 1
@@ -196,23 +189,22 @@ async def test_deleted_post_is_sent_again(bot, db):
 
 
 @pytest.mark.parametrize("already_posted", [False, True])
-async def test_failed_post_is_saved_and_shown_in_the_summary(bot, db, already_posted):
+async def test_failed_post_is_saved_and_counted_in_the_summary(bot, db, already_posted):
     thread = make_thread()
     send = thread.send.side_effect
     if already_posted:
-        await submit(bot, thread, comment="starý")
+        await submit(bot, thread, design=2)
         thread.get_partial_message(1000).edit.side_effect = http_error(discord.Forbidden, 403)
     else:
         thread.send.side_effect = http_error(discord.Forbidden, 403)
-    late = await submit(bot, thread, comment="nezveřejněný")
-    assert reply(late) == texts.SAVED_NOT_POSTED
+    assert reply(await submit(bot, thread, design=6)) == texts.SAVED_NOT_POSTED
     row = db.get_submission(1, 10)
-    assert (row["comment"], row["published"]) == ("nezveřejněný", 0)
+    assert (row["design"], row["published"]) == (6, 0)
 
     thread.send.side_effect = send
     thread.send.reset_mock()
     await summarize(bot, thread)
-    assert texts.COMMENTS_TITLE in sent_text(thread) and "nezveřejněný" in sent_text(thread)
+    assert "Počet hodnocení: 1" in sent_text(thread) and "6,0/10" in sent_text(thread)
 
 
 async def test_submission_parsed_from_a_discord_payload(bot, db):
@@ -223,17 +215,11 @@ async def test_submission_parsed_from_a_discord_payload(bot, db):
         {"type": 18, "component": {"type": 3, "custom_id": s.custom_id, "values": [str(v)]}}
         for s, v in zip(modal.ratings.values(), (2, 3, 4, 5))
     ]
-    components.append(
-        {
-            "type": 18,
-            "component": {"type": 4, "custom_id": modal.comment.custom_id, "value": " Ahoj "},
-        }
-    )
     interaction = make_interaction(thread)
     await modal._scheduled_task(interaction, components, {})
     assert reply(interaction) == texts.SAVED
     row = db.get_submission(1, 10)
-    assert [row[k] for k in ratings()] == [2, 3, 4, 5] and row["comment"] == "Ahoj"
+    assert [row[k] for k in ratings()] == [2, 3, 4, 5]
 
 
 @pytest.mark.parametrize(
@@ -317,15 +303,16 @@ async def test_no_submissions_leaves_mission_open(bot, db):
 
 async def test_summary_then_reopen_cycle(bot, db):
     thread = make_thread()
-    await submit(bot, thread, user_id=10, comment="První")
-    await submit(bot, thread, user_id=11, comment="Druhý")
+    await submit(bot, thread, user_id=10)
+    await submit(bot, thread, user_id=11)
+    write(thread, "První")
 
     assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
     # Two player posts, then numbers and analysis. Comments are not repeated.
     assert thread.send.await_count == 4
     summary = str(sent_embeds(thread)[2:])
     assert "Počet hodnocení: 2" in summary and "celkem fajn" in summary
-    assert "První" not in summary and texts.COMMENTS_TITLE not in summary
+    assert "První" not in summary
     assert reply(await open_form(bot, thread, user_id=12)) == texts.CLOSED
     assert reply(await summarize(bot, thread)) == texts.ALREADY_SUMMARIZED
 
@@ -398,16 +385,17 @@ async def test_post_is_not_locked_when_the_report_fails(bot):
 
 async def test_summary_only_includes_its_own_mission(bot):
     one, two = make_thread(1, name="OP One"), make_thread(2, name="OP Two")
-    await submit(bot, one, comment="jen-jedna")
-    await submit(bot, two, comment="jen-dva")
+    await submit(bot, one, design=1)
+    await submit(bot, two, design=10)
     await summarize(bot, one)
-    assert "jen-jedna" in sent_text(one) and "jen-dva" not in sent_text(one)
+    assert "1,0/10" in sent_text(one) and "10,0/10" not in sent_text(one)
     assert two.send.await_count == 1  # only the player's own post, no summary
 
 
 async def test_mission_is_closed_before_ai_runs(bot, db, monkeypatch):
     thread = make_thread()
     await submit(bot, thread)
+    write(thread, "Super")
     seen = {}
 
     async def spy(comments, **kwargs):
@@ -435,10 +423,11 @@ async def test_mission_is_closed_before_ai_runs(bot, db, monkeypatch):
 async def test_numbers_are_published_when_ai_fails(bot, db, monkeypatch, error):
     monkeypatch.setattr(openrouter, "summarize", AsyncMock(side_effect=error))
     thread = make_thread()
-    await submit(bot, thread, comment="Můj komentář")
+    await submit(bot, thread)
+    write(thread, "Můj komentář")
     assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
     text = sent_text(thread)
-    assert texts.AI_FAILED in text and "8,0/10" in text and "Můj komentář" in text
+    assert texts.AI_FAILED in text and "8,0/10" in text
     assert db.get_mission(1)["report_posted_at"]
 
 
@@ -448,6 +437,7 @@ async def test_unconfigured_ai_is_not_called(bot, monkeypatch):
     monkeypatch.setattr(openrouter, "summarize", call)
     thread = make_thread()
     await submit(bot, thread)
+    write(thread, "Super")
     await summarize(bot, thread)
     call.assert_not_awaited()
     assert texts.AI_FAILED in sent_text(thread)
@@ -457,17 +447,53 @@ async def test_no_comments_skips_ai(bot, monkeypatch):
     call = AsyncMock()
     monkeypatch.setattr(openrouter, "summarize", call)
     thread = make_thread()
-    await submit(bot, thread, comment="   ")
+    await submit(bot, thread)
+    write(thread, "   ")
     await summarize(bot, thread)
     call.assert_not_awaited()
     assert texts.NO_COMMENTS in sent_text(thread)
 
 
+async def test_only_what_players_wrote_is_read_from_the_thread(bot, monkeypatch):
+    seen = {}
+
+    async def spy(comments, **kwargs):
+        seen["comments"] = comments
+        return ANALYSIS
+
+    monkeypatch.setattr(openrouter, "summarize", spy)
+    thread = make_thread()
+    mission = write(thread, "Popis mise od autora")
+    mission.id = thread.id  # the first message of a forum post has the post's ID
+    write(thread, "Prompt od bota", author_id=99, bot=True)
+    await submit(bot, thread)
+    write(thread, "První dojmy", author_id=10)
+    write(thread, "pinned a message", kind=discord.MessageType.pins_add)
+    write(thread, "", author_id=11)  # an image without text
+    write(thread, "  Druhý názor  ", author_id=12, kind=discord.MessageType.reply)
+    await summarize(bot, thread)
+    assert seen["comments"] == ["První dojmy", "Druhý názor"]
+    thread.history.assert_called_once_with(limit=None, oldest_first=True)
+
+
 async def test_single_comment_has_no_themes(bot):
     thread = make_thread()
     await submit(bot, thread)
+    write(thread, "Super")
     await summarize(bot, thread)
     assert texts.NO_THEMES in sent_text(thread)
+
+
+async def test_unreadable_thread_still_publishes_the_numbers(bot, db, monkeypatch):
+    call = AsyncMock()
+    monkeypatch.setattr(openrouter, "summarize", call)
+    thread = make_thread()
+    await submit(bot, thread)
+    thread.history.side_effect = http_error(discord.Forbidden, 403)
+    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
+    call.assert_not_awaited()
+    assert texts.COMMENTS_UNREADABLE in sent_text(thread) and "8,0/10" in sent_text(thread)
+    assert db.get_mission(1)["report_posted_at"]
 
 
 async def test_failed_post_can_be_retried(bot, db):
