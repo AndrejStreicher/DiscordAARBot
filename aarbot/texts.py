@@ -31,8 +31,10 @@ PING_NOT_MENTIONABLE = (
 # Prompt posted in every new mission thread
 PROMPT = (
     "**Jaká byla mise?** Ohodnoťte ji, zabere to jen chvilku. Funguje i příkaz `/aar`.\n"
-    "Vaše hodnocení i komentář se zveřejní v tomto vlákně pod vaším jménem. "
-    "Dokud je hodnocení otevřené, můžete svou odpověď změnit."
+    "Vaše hodnocení se zveřejní v tomto vlákně pod vaším jménem. Dokud je hodnocení "
+    "otevřené, můžete ho změnit.\n"
+    "Komentáře napište sem do vlákna jako obyčejné zprávy. Můžete jich napsat kolik "
+    "chcete a každý se započítá do rozboru mise."
 )
 RATE_BUTTON = "Ohodnotit misi"
 
@@ -41,8 +43,6 @@ FORM_TITLE = "Hodnocení mise"
 RATING_PLACEHOLDER = "Vyberte 1–10 (10 = nejlepší)"
 RATING_WORST = "1 – velmi špatné"
 RATING_BEST = "10 – výborné"
-COMMENT_LABEL = "Komentář (nepovinný)"
-COMMENT_DESCRIPTION = "Co se povedlo a co zlepšit? Hodnocení i komentář uvidí všichni."
 
 # Replies visible only to the user
 SAVED = "Díky, hodnocení je zveřejněné ve vlákně."
@@ -78,7 +78,7 @@ UNEXPECTED_ERROR = "Něco se pokazilo. Zkuste to prosím znovu."
 # Report
 REPORT_TITLE = "VYHODNOCENÍ MISE — {title}"
 PARTICIPATION = "Účast"
-PARTICIPANT_COUNT = "Počet hodnocení: {count}"
+PARTICIPANT_COUNT = "Počet hodnocení: {count}\nPočet komentářů: {comments}"
 AVERAGES = "Průměrná hodnocení"
 OVERALL_SCORE = "Celkové skóre"
 OVERALL_NOTE = "Průměr kategorií: {categories}."
@@ -99,6 +99,10 @@ AI_FAILED = (
     "Rozbor komentářů se nepodařilo vytvořit. Číselné výsledky a komentáře tím nejsou dotčené."
 )
 NO_COMMENTS = "Nikdo neposlal písemný komentář."
+COMMENTS_UNREADABLE = (
+    "Komentáře z vlákna se nepodařilo přečíst, proto nejsou v rozboru. "
+    "Zkontrolujte botovi oprávnění Read Message History."
+)
 
 COMMENTS_TITLE = "Další komentáře hráčů"
 CONTINUED = "(pokračování)"

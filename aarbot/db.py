@@ -187,21 +187,23 @@ class Database:
         user_id: int,
         user_name: str,
         ratings: dict[str, int],
-        comment: str,
     ) -> SaveResult:
-        """Insert or replace a user's submission, only while the mission is open."""
+        """Insert or replace a user's ratings, only while the mission is open.
+
+        The ``comment`` column is not touched: it only holds comments written in
+        the form of an earlier version, and a new rating must not erase them.
+        """
         mission = self.get_mission(thread_id)
         if mission is None or mission["status"] != "open":
             return SaveResult.CLOSED
         existed = self.get_submission(thread_id, user_id) is not None
 
-        columns = ["thread_id", "user_id", "user_name", *_RATING_KEYS, "comment", "submitted_at"]
+        columns = ["thread_id", "user_id", "user_name", *_RATING_KEYS, "submitted_at"]
         values = [
             thread_id,
             user_id,
             user_name,
             *(ratings[key] for key in _RATING_KEYS),
-            comment,
             _now(),
         ]
         updates = ", ".join(f"{column} = excluded.{column}" for column in columns[2:])

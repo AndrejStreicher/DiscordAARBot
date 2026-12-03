@@ -13,7 +13,7 @@ class Category:
     in_overall: bool
 
 
-# A Discord popup holds five fields: these four plus the comment box.
+# A Discord popup holds five fields: these four leave one free.
 CATEGORIES = (
     Category("design", "Design mise", "Briefing, cíle, příběh, atmosféra", True),
     Category("enemies", "Nepřátelé", "Počty, rozmístění, chování, náročnost", True),
