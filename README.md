@@ -3,7 +3,8 @@
 A small Discord bot that collects After Action Reviews for Arma 3 missions. Each
 post in a forum channel is one mission. Players rate it in a popup form, each
 rating appears in the post under their name, and a manager closes the mission to
-publish a summary. Everything players see is in Czech.
+publish a summary. Comments are not part of the form: players write them in the
+post, and the summary reads them from there. Everything players see is in Czech.
 
 One running bot can serve several Discord servers. Each server's admins choose
 their own forum and roles inside Discord.
@@ -20,15 +21,23 @@ their own forum and roles inside Discord.
    | Nepřátelé | Counts, placement, behaviour, difficulty (1–10) |
    | Tempo | Balance of action, travel and waiting (1–10) |
    | Výkon | FPS, desync, bugs (1–10) |
-   | Komentář | Optional text, up to 1000 characters |
 
-   10 is always the best score.
-3. The bot posts the ratings and comment in the mission post, under the player's
-   name. Submitting again while the mission is open edits that message; the form
-   comes prefilled. Everyone can still chat in the post as before.
-4. A manager runs `/aar-summary` in the post. The mission closes, the bot posts
-   the averages and an AI analysis of the comments, and then locks and closes the
-   forum post. After that, only members with **Manage Threads** can reply.
+   10 is always the best score. The form has one free place left over, which is
+   deliberately empty for now.
+3. The bot posts the ratings in the mission post, under the player's name.
+   Submitting again while the mission is open edits that message; the form comes
+   prefilled.
+4. Players write their comments as ordinary messages in the post.
+5. A manager runs `/aar-summary` in the post. The mission closes, the bot reads
+   the messages in the post, posts the averages and an AI analysis of them, and
+   then locks and closes the forum post. After that, only members with
+   **Manage Threads** can reply.
+
+The analysis uses every message in the post written by a person, oldest first. It
+skips the first message (the mission description), the bot's own messages and
+system messages such as pins. Messages that contain only an image or a file are
+ignored. The text is read when the summary runs, so edited messages count as they
+are then and deleted ones do not.
 
 | Command | Who | What it does |
 |---|---|---|
@@ -45,11 +54,10 @@ depends largely on hardware and server, so it is shown separately.
 ### Privacy
 
 - Nothing is anonymous: ratings and comments are visible to everyone who can read
-  the forum post, under the player's name. The form says so.
-- If a rating could not be posted, its comment is listed in the summary instead,
-  with the author's name.
-- Only comment texts are sent to OpenRouter: no names, IDs or ratings. A name
-  typed inside a comment is sent as written.
+  the forum post, under the player's name.
+- Every message people write in the post is sent to OpenRouter, not only
+  comments about the mission, so ordinary chat is included. No names, IDs or
+  ratings are sent. A name typed inside a message is sent as written.
 - Whoever can read the database file can see all submissions from every server the
   bot serves.
 
@@ -63,7 +71,10 @@ You need Python 3.11 or newer.
    and choose **New Application**.
 2. On the **Bot** page, press **Reset Token** and copy the token. Treat it like a
    password; if it leaks, reset it.
-3. Leave all three **Privileged Gateway Intents** off. The bot does not need them.
+3. On the **Bot** page, turn on **Message Content Intent** under **Privileged
+   Gateway Intents**. Without it Discord hides the text of messages, and the
+   bot cannot read the comments. Leave the other two off. Once a bot is in 100
+   servers, Discord asks you to apply for this intent.
 4. Recommended: so that only you can add the bot to servers, set the install link
    to *None* on the **Installation** page, then turn off **Public Bot** on the
    **Bot** page. With it on, anyone can add the bot, and their reports use your
@@ -88,7 +99,7 @@ https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applicat
 | View Channels | See the forum and its posts |
 | Send Messages in Threads | Post the button, ratings and summary |
 | Embed Links | Show ratings and the summary |
-| Read Message History | Work inside existing posts |
+| Read Message History | Read the comments in a post for the summary |
 | Manage Threads | Lock and close a post after the summary, and undo it |
 
 If the forum is private, also allow the bot's role in the channel's permissions.
@@ -147,7 +158,7 @@ provider's data retention policy too, and restrict providers in OpenRouter's
 privacy settings if that matters to you. Free models often have tight rate limits.
 
 The bot works without OpenRouter: the report then says the analysis could not be
-generated and still contains the numbers and comments.
+generated and still contains the numbers.
 
 ### 6. Install and run locally
 
@@ -352,8 +363,13 @@ registered.
 ## Behaviour worth knowing
 
 - Ratings saved by an earlier version, which kept them private, are not posted
-  retroactively. Their comments appear in the summary, and a rating is posted if
-  its author submits the form again.
+  retroactively. A rating is posted if its author submits the form again.
+- Comments typed into the old form are no longer used. Those already posted stay
+  in the post but are not read for the summary; the database keeps the old
+  `comment` column unused.
+- If the bot cannot read the post (for example without **Read Message History**
+  or the Message Content Intent), the report says so and has no analysis. Fix it,
+  then run `/aar-reopen` and `/aar-summary` again.
 - If a player's message is deleted, submitting again posts a new one. Deleting the
   message does not delete the stored rating from the averages.
 - The button is added only to posts created while the bot is running and the
@@ -370,8 +386,8 @@ registered.
 - If the bot lacks **Manage Threads**, the report is still posted and the bot says
   that it could not lock the post. Bots invited before this feature need the
   permission added to their role.
-- At most 60,000 characters of comments are sent to the AI. Beyond that, the
-  longest comments are shortened for the analysis only.
+- At most 60,000 characters of messages are sent to the AI. Beyond that, the
+  longest messages are shortened for the analysis only.
 
 ## Development
 

@@ -30,9 +30,11 @@ REQUIRED_PERMISSIONS = (
 
 class AARBot(discord.Client):
     def __init__(self, config: Config, db: Database):
-        # Only the non-privileged "guilds" intent is needed.
+        # "guilds" for threads and commands. "message_content" is privileged: without
+        # it Discord sends the messages the report reads from a thread with no text.
         intents = discord.Intents.none()
         intents.guilds = True
+        intents.message_content = True
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.config = config
         self.db = db
@@ -218,11 +220,10 @@ class AARBot(discord.Client):
         interaction: discord.Interaction,
         thread_id: int,
         scores: dict[str, int],
-        comment: str,
     ) -> None:
         """Save a submission and post it in the mission thread."""
         user = interaction.user
-        result = self.db.save_submission(thread_id, user.id, user.display_name, scores, comment)
+        result = self.db.save_submission(thread_id, user.id, user.display_name, scores)
         if result is SaveResult.CLOSED:
             await self._tell(interaction, texts.CLOSED)
             return
@@ -283,7 +284,7 @@ class AARBot(discord.Client):
             self.db.close_mission(thread.id)
             submissions = self.db.list_submissions(thread.id)
             await interaction.response.defer(ephemeral=True, thinking=True)
-            embeds = await self.build_report(thread.name, submissions)
+            embeds = await self.build_report(thread, submissions)
             try:
                 for embed in embeds:
                     await thread.send(embed=embed)
@@ -304,13 +305,33 @@ class AARBot(discord.Client):
         finally:
             self._summarizing.discard(thread.id)
 
-    async def build_report(self, title: str, submissions) -> list[discord.Embed]:
-        embeds = [report.statistics_embed(title, ratings.calculate(submissions))]
-        comments = [s["comment"] for s in submissions if s["comment"]]
+    async def build_report(self, thread: discord.Thread, submissions) -> list[discord.Embed]:
+        embeds = [report.statistics_embed(thread.name, ratings.calculate(submissions))]
+        try:
+            comments = await self._read_comments(thread)
+        except discord.HTTPException as error:
+            log.error("Could not read the comments in thread %s: %s", thread.id, error)
+            return [*embeds, report.notice_embed(texts.COMMENTS_UNREADABLE)]
         if not comments:
             return [*embeds, report.notice_embed(texts.NO_COMMENTS)]
-        embeds.extend(await self._analysis_embeds(comments))
-        return [*embeds, *report.comment_embeds(submissions)]
+        return [*embeds, *await self._analysis_embeds(comments)]
+
+    @staticmethod
+    async def _read_comments(thread: discord.Thread) -> list[str]:
+        """The texts people wrote in the post, oldest first.
+
+        Skips the post's first message (the mission description), the bot's own
+        messages such as the ratings, and system messages.
+        """
+        comments = []
+        async for message in thread.history(limit=None, oldest_first=True):
+            if message.id == thread.id or message.author.bot:
+                continue
+            if message.type not in (discord.MessageType.default, discord.MessageType.reply):
+                continue
+            if text := message.content.strip():
+                comments.append(text)
+        return comments
 
     async def _analysis_embeds(self, comments: list[str]) -> list[discord.Embed]:
         """Never raises: the numbers must be published even if the AI fails."""

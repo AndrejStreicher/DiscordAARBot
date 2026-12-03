@@ -31,8 +31,9 @@ PING_NOT_MENTIONABLE = (
 # Prompt posted in every new mission thread
 PROMPT = (
     "**Jaká byla mise?** Ohodnoťte ji, zabere to jen chvilku. Funguje i příkaz `/aar`.\n"
-    "Vaše hodnocení i komentář se zveřejní v tomto vlákně pod vaším jménem. "
-    "Dokud je hodnocení otevřené, můžete svou odpověď změnit."
+    "Vaše hodnocení se zveřejní v tomto vlákně pod vaším jménem. "
+    "Dokud je hodnocení otevřené, můžete svou odpověď změnit.\n"
+    "Komentáře napište sem do vlákna, bot je zahrne do vyhodnocení."
 )
 RATE_BUTTON = "Ohodnotit misi"
 
@@ -41,8 +42,6 @@ FORM_TITLE = "Hodnocení mise"
 RATING_PLACEHOLDER = "Vyberte 1–10 (10 = nejlepší)"
 RATING_WORST = "1 – velmi špatné"
 RATING_BEST = "10 – výborné"
-COMMENT_LABEL = "Komentář (nepovinný)"
-COMMENT_DESCRIPTION = "Co se povedlo a co zlepšit? Hodnocení i komentář uvidí všichni."
 
 # Replies visible only to the user
 SAVED = "Díky, hodnocení je zveřejněné ve vlákně."
@@ -95,10 +94,12 @@ ASSESSMENT = "Celkové zhodnocení"
 NO_ITEMS = "Nic konkrétního."
 NO_THEMES = "Z komentářů nelze spolehlivě určit opakující se témata."
 AI_DISCLAIMER = "Vytvořeno pomocí AI, může obsahovat chyby."
-AI_FAILED = (
-    "Rozbor komentářů se nepodařilo vytvořit. Číselné výsledky a komentáře tím nejsou dotčené."
+AI_FAILED = "Rozbor komentářů se nepodařilo vytvořit. Číselné výsledky tím nejsou dotčené."
+NO_COMMENTS = "V příspěvku nikdo nenapsal žádný komentář."
+COMMENTS_UNREADABLE = (
+    "Komentáře v příspěvku se nepodařilo přečíst, rozbor proto nevznikl. "
+    "Zkontrolujte oprávnění bota (Read Message History) "
+    "a spusťte `/aar-reopen` a `/aar-summary` znovu."
 )
-NO_COMMENTS = "Nikdo neposlal písemný komentář."
 
-COMMENTS_TITLE = "Další komentáře hráčů"
 CONTINUED = "(pokračování)"
