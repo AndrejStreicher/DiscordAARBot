@@ -47,7 +47,7 @@ def test_no_submissions_is_an_error():
 
 
 def test_statistics_embed_uses_czech_decimals():
-    embed = report.statistics_embed("X" * 300, stats_module.calculate([ratings()]))
+    embed = report.statistics_embed("X" * 300, stats_module.calculate([ratings()]), 0)
     assert len(embed.title) <= 256
     assert "8,0/10" in str(embed.to_dict())
 

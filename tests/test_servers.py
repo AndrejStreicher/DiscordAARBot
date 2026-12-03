@@ -117,7 +117,7 @@ async def test_setup_warns_about_missing_permissions(fresh_bot, db):
 
 async def test_reset_keeps_submissions(bot, db):
     db.ensure_mission(1, FORUM_ID, "OP")
-    db.save_submission(1, 10, "A", ratings(), "kept")
+    db.save_submission(1, 10, "A", ratings())
     first, second = admin(), admin()
     await bot.reset_settings(first)
     await bot.reset_settings(second)

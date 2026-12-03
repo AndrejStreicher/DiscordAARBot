@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections import defaultdict
+from collections.abc import Sequence
 
 import discord
 from discord import app_commands
@@ -18,6 +19,9 @@ log = logging.getLogger(__name__)
 PROMPT_RETRY_DELAYS = (1, 3, 10, 30)
 _STARTER_MESSAGE_MISSING = 40058
 
+# Only real messages are comments, not system notices such as "pinned a message".
+_COMMENT_MESSAGE_TYPES = (discord.MessageType.default, discord.MessageType.reply)
+
 # Permissions the bot needs in the forum: (discord.py flag, name shown in Discord).
 REQUIRED_PERMISSIONS = (
     ("view_channel", "View Channel"),
@@ -30,9 +34,11 @@ REQUIRED_PERMISSIONS = (
 
 class AARBot(discord.Client):
     def __init__(self, config: Config, db: Database):
-        # Only the non-privileged "guilds" intent is needed.
+        # "guilds" for threads and commands. "message_content" (privileged) so that
+        # the players' comments in a mission thread can be read at summary time.
         intents = discord.Intents.none()
         intents.guilds = True
+        intents.message_content = True
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.config = config
         self.db = db
@@ -218,11 +224,10 @@ class AARBot(discord.Client):
         interaction: discord.Interaction,
         thread_id: int,
         scores: dict[str, int],
-        comment: str,
     ) -> None:
-        """Save a submission and post it in the mission thread."""
+        """Save a rating and post it in the mission thread."""
         user = interaction.user
-        result = self.db.save_submission(thread_id, user.id, user.display_name, scores, comment)
+        result = self.db.save_submission(thread_id, user.id, user.display_name, scores)
         if result is SaveResult.CLOSED:
             await self._tell(interaction, texts.CLOSED)
             return
@@ -283,7 +288,16 @@ class AARBot(discord.Client):
             self.db.close_mission(thread.id)
             submissions = self.db.list_submissions(thread.id)
             await interaction.response.defer(ephemeral=True, thinking=True)
-            embeds = await self.build_report(thread.name, submissions)
+            thread_comments: list[str] = []
+            unreadable = False
+            try:
+                thread_comments = await self._thread_comments(thread)
+            except discord.HTTPException as error:
+                log.error("Could not read the comments in thread %s: %s", thread.id, error)
+                unreadable = True
+            embeds = await self.build_report(
+                thread.name, submissions, thread_comments, comments_unreadable=unreadable
+            )
             try:
                 for embed in embeds:
                     await thread.send(embed=embed)
@@ -304,11 +318,39 @@ class AARBot(discord.Client):
         finally:
             self._summarizing.discard(thread.id)
 
-    async def build_report(self, title: str, submissions) -> list[discord.Embed]:
-        embeds = [report.statistics_embed(title, ratings.calculate(submissions))]
-        comments = [s["comment"] for s in submissions if s["comment"]]
+    @staticmethod
+    async def _thread_comments(thread: discord.Thread) -> list[str]:
+        """What players wrote in the thread, oldest first.
+
+        The first post is the mission author's description, and bots (including
+        this one, which posts the ratings) are not players giving feedback.
+        """
+        comments = []
+        async for message in thread.history(limit=None, oldest_first=True):
+            if message.author.bot or message.id == thread.id:
+                continue
+            if message.type not in _COMMENT_MESSAGE_TYPES:
+                continue
+            if text := message.content.strip():
+                comments.append(text)
+        return comments
+
+    async def build_report(
+        self,
+        title: str,
+        submissions,
+        thread_comments: Sequence[str] = (),
+        comments_unreadable: bool = False,
+    ) -> list[discord.Embed]:
+        # Comments typed into the form of an earlier version come first.
+        comments = [s["comment"] for s in submissions if s["comment"]] + list(thread_comments)
+        embeds = [report.statistics_embed(title, ratings.calculate(submissions), len(comments))]
+        if comments_unreadable:
+            embeds.append(report.notice_embed(texts.COMMENTS_UNREADABLE))
+        elif not comments:
+            embeds.append(report.notice_embed(texts.NO_COMMENTS))
         if not comments:
-            return [*embeds, report.notice_embed(texts.NO_COMMENTS)]
+            return embeds
         embeds.extend(await self._analysis_embeds(comments))
         return [*embeds, *report.comment_embeds(submissions)]
 

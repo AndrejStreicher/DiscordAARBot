@@ -99,12 +99,16 @@ def submission_embed(submission: Mapping, avatar_url: str | None = None) -> disc
     return embed
 
 
-def statistics_embed(mission_title: str, stats: Statistics) -> discord.Embed:
+def statistics_embed(
+    mission_title: str, stats: Statistics, comment_count: int
+) -> discord.Embed:
     title = texts.REPORT_TITLE.format(title=mission_title)[:TITLE_LIMIT]
     embed = discord.Embed(title=title, colour=COLOUR)
     embed.add_field(
         name=texts.PARTICIPATION,
-        value=texts.PARTICIPANT_COUNT.format(count=stats.participants),
+        value=texts.PARTICIPANT_COUNT.format(
+            count=stats.participants, comments=comment_count
+        ),
         inline=False,
     )
     embed.add_field(

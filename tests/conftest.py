@@ -56,7 +56,33 @@ def make_thread(thread_id=1, parent_id=FORUM_ID, name="OP Test", guild_id=GUILD_
     )
     thread.posts = posts
     thread.edit = AsyncMock()
+
+    # What people wrote in the thread. The first post of a forum thread has the
+    # thread's own ID. Everything written through say() comes after it.
+    thread.messages = [make_message(thread_id, "Popis mise od autora")]
+    thread.next_message_id = count(thread_id * 1000 + 500)
+
+    async def history(**kwargs):
+        for message in list(thread.messages):
+            yield message
+
+    thread.history = MagicMock(side_effect=history)
     return thread
+
+
+def make_message(message_id, content, *, bot=False, kind=discord.MessageType.default):
+    message = MagicMock(spec=discord.Message)
+    message.id = message_id
+    message.content = content
+    message.type = kind
+    message.author = MagicMock(spec=discord.Member)
+    message.author.bot = bot
+    return message
+
+
+def say(thread, content, **kwargs):
+    """A player writes a message in the thread."""
+    thread.messages.append(make_message(next(thread.next_message_id), content, **kwargs))
 
 
 def make_interaction(
@@ -90,3 +116,12 @@ def reply(interaction):
     call = interaction.response.send_message.await_args or interaction.followup.send.await_args
     assert call.kwargs["ephemeral"] is True
     return call.args[0]
+
+
+def add_legacy_comment(db, thread_id, user_id, comment, published=True):
+    """A comment typed into the form of an earlier version. Only the database has it."""
+    with db._conn:
+        db._conn.execute(
+            "UPDATE submissions SET comment = ?, published = ? WHERE thread_id = ? AND user_id = ?",
+            (comment, int(published), thread_id, user_id),
+        )
