@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 RATE_BUTTON_ID = "aar:rate"
+COMMENT_BUTTON_ID = "aar:comment"
 
 
 def _rating_options(selected: int | None) -> list[discord.SelectOption]:
@@ -70,8 +71,32 @@ class RatingModal(ui.Modal):
         await reply_error(interaction)
 
 
+class CommentModal(ui.Modal):
+    """Form for posting an anonymous written comment in a mission thread."""
+
+    def __init__(self, bot: "AARBot", thread_id: int):
+        super().__init__(title=texts.COMMENT_FORM_TITLE)
+        self.bot = bot
+        self.thread_id = thread_id
+        self.comment = ui.TextInput(
+            label=texts.COMMENT_FIELD_LABEL,
+            style=discord.TextStyle.paragraph,
+            placeholder=texts.COMMENT_PLACEHOLDER,
+            required=True,
+            max_length=2000,
+        )
+        self.add_item(self.comment)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await self.bot.submit_comment(interaction, self.thread_id, self.comment.value)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
+        log.error("Submitting a comment failed", exc_info=error)
+        await reply_error(interaction)
+
+
 class RateView(ui.View):
-    """The button in a mission thread. Persistent: it keeps working after restarts."""
+    """The buttons in a mission thread. Persistent: they keep working after restarts."""
 
     def __init__(self, bot: "AARBot"):
         super().__init__(timeout=None)
@@ -82,6 +107,14 @@ class RateView(ui.View):
     )
     async def rate(self, interaction: discord.Interaction, button: ui.Button) -> None:
         await self.bot.open_form(interaction)
+
+    @ui.button(
+        label=texts.COMMENT_BUTTON,
+        style=discord.ButtonStyle.secondary,
+        custom_id=COMMENT_BUTTON_ID,
+    )
+    async def comment(self, interaction: discord.Interaction, button: ui.Button) -> None:
+        await self.bot.open_comment_form(interaction)
 
     async def on_error(
         self, interaction: discord.Interaction, error: Exception, item: ui.Item

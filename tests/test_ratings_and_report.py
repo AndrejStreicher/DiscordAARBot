@@ -13,19 +13,29 @@ from .conftest import ratings
 
 def test_averages_overall_and_extremes():
     result = stats_module.calculate(
-        [ratings(8, 6, 9, 2), ratings(9, 7, 9, 3), ratings(9, 7, 10, 3)]
+        [ratings(8, 6, 9, 2, 8), ratings(9, 7, 9, 3, 7), ratings(9, 7, 10, 3, 9)]
     )
     assert result.participants == 3
     assert result.averages == {
         "design": Decimal("8.7"),
         "enemies": Decimal("6.7"),
         "tempo": Decimal("9.3"),
+        "platoon_leader": Decimal("8.0"),
         "performance": Decimal("2.7"),
     }
-    # (26 + 20 + 28) / 9; performance is excluded.
+    # (26 + 20 + 28 + 24) / 12 = 8.166... -> 8.2; performance is excluded.
     assert result.overall == Decimal("8.2")
     assert [c.key for c in result.highest] == ["tempo"]
     assert [c.key for c in result.lowest] == ["performance"]
+
+
+def test_legacy_submissions_without_platoon_leader_still_calculate():
+    legacy = [ratings(8, 6, 9, 2, platoon_leader=None)]
+    result = stats_module.calculate(legacy)
+    assert "platoon_leader" not in result.averages
+    assert result.overall == Decimal("7.7")
+    embed = report.statistics_embed("OP Legacy", result, 0)
+    assert "Velitel čety" not in str(embed.to_dict())
 
 
 def test_halves_round_up():
@@ -34,10 +44,10 @@ def test_halves_round_up():
 
 
 def test_ties_and_all_equal():
-    tied = stats_module.calculate([ratings(9, 9, 4, 4)])
+    tied = stats_module.calculate([ratings(9, 9, 4, 4, 7)])
     assert [c.key for c in tied.highest] == ["design", "enemies"]
     assert [c.key for c in tied.lowest] == ["tempo", "performance"]
-    equal = stats_module.calculate([ratings(5, 5, 5, 5)])
+    equal = stats_module.calculate([ratings(5, 5, 5, 5, 5)])
     assert equal.highest == [] and equal.lowest == []
 
 

@@ -61,11 +61,24 @@ async def summarize(bot, thread, **who):
 
 
 def sent_embeds(thread):
-    return [c.kwargs["embed"].to_dict() for c in thread.send.await_args_list]
+    return [c.kwargs["embed"].to_dict() for c in thread.send.await_args_list if "embed" in c.kwargs]
 
 
 def sent_text(thread):
     return str(sent_embeds(thread))
+
+
+def ephemeral_embeds(interaction):
+    embeds = []
+    for call in interaction.followup.send.await_args_list:
+        assert call.kwargs["ephemeral"] is True
+        if "embed" in call.kwargs:
+            embeds.append(call.kwargs["embed"].to_dict())
+    return embeds
+
+
+def ephemeral_text(interaction):
+    return str(ephemeral_embeds(interaction))
 
 
 def http_error(kind, status):
@@ -74,7 +87,7 @@ def http_error(kind, status):
 
 async def test_form_fits_discord_limits(bot):
     payload = RatingModal(bot, 1).to_dict()
-    assert len(payload["components"]) == 4  # one rating per category, no comment box
+    assert len(payload["components"]) == 5  # one rating per category, all 5 modal slots used
     assert len(payload["title"]) <= 45
     for label in payload["components"]:
         assert len(label["label"]) <= 45 and len(label["description"]) <= 100
@@ -90,6 +103,7 @@ def test_commands_and_intents(bot):
     payloads = {c.name: c.to_dict(bot.tree) for c in bot.tree.get_commands()}
     assert sorted(payloads) == [
         "aar",
+        "aar-comment",
         "aar-history",
         "aar-reopen",
         "aar-reset",
@@ -107,7 +121,7 @@ def test_commands_and_intents(bot):
     assert [(o["name"], o["required"]) for o in options] == [
         ("forum", True),
         ("manager", False),
-        ("ping", False),
+        ("report_channel", False),
     ]
     # discord.py counts media channels, which also consist of posts, as forums.
     assert options[0]["channel_types"] == [
@@ -135,15 +149,19 @@ async def test_submission_is_posted_in_the_thread(bot, db):
     thread = make_thread()
     assert reply(await submit(bot, thread, design=4)) == texts.SAVED
     [post] = sent_embeds(thread)
-    assert post["author"]["name"] == "Player"
-    assert "description" not in post  # comments are ordinary messages in the thread
+    assert post["author"]["name"] == texts.ANONYMOUS_RATING
+    assert "icon_url" not in post["author"]
+    assert "Player" not in str(post)
+    assert "description" not in post  # comments are submitted separately
     assert [(f["name"], f["value"]) for f in post["fields"]] == [
         ("Design mise", "**4/10**"),
         ("Nepřátelé", "**7/10**"),
         ("Tempo", "**9/10**"),
+        ("Velitel čety", "**8/10**"),
         ("Výkon", "**5/10**"),
     ]
     row = db.get_submission(1, 10)
+    assert row["user_name"] == "Player"
     assert (row["message_id"], row["published"]) == (1000, 1)
 
 
@@ -217,13 +235,13 @@ async def test_submission_parsed_from_a_discord_payload(bot, db):
     modal = (await open_form(bot, thread)).response.send_modal.await_args.args[0]
     components = [
         {"type": 18, "component": {"type": 3, "custom_id": s.custom_id, "values": [str(v)]}}
-        for s, v in zip(modal.ratings.values(), (2, 3, 4, 5))
+        for s, v in zip(modal.ratings.values(), (2, 3, 4, 6, 5))
     ]
     interaction = make_interaction(thread)
     await modal._scheduled_task(interaction, components, {})
     assert reply(interaction) == texts.SAVED
     row = db.get_submission(1, 10)
-    assert [row[k] for k in ratings()] == [2, 3, 4, 5] and row["comment"] == ""
+    assert [row[k] for k in ratings()] == [2, 3, 4, 6, 5] and row["comment"] == ""
 
 
 @pytest.mark.parametrize(
@@ -312,10 +330,12 @@ async def test_summary_then_reopen_cycle(bot, db):
     say(thread, "První")
     say(thread, "Druhý")
 
-    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
-    # Two player posts, then numbers and analysis. Comments are not repeated.
-    assert thread.send.await_count == 4
-    summary = str(sent_embeds(thread)[2:])
+    done = await summarize(bot, thread)
+    assert reply(done) == texts.SUMMARY_DONE
+    # Only the two anonymous player ratings were posted publicly in the thread.
+    assert thread.send.await_count == 2
+    thread.edit.assert_not_awaited()
+    summary = ephemeral_text(done)
     assert "Počet hodnocení: 2" in summary and "celkem fajn" in summary
     assert "První" not in summary and texts.COMMENTS_TITLE not in summary
     assert reply(await open_form(bot, thread, user_id=12)) == texts.CLOSED
@@ -324,65 +344,22 @@ async def test_summary_then_reopen_cycle(bot, db):
     reopened = make_interaction(thread, admin=True)
     await bot.reopen_mission(reopened)
     assert reply(reopened) == texts.REOPENED
+    thread.edit.assert_not_awaited()
     await submit(bot, thread, user_id=12)
     assert len(db.list_submissions(1)) == 3
     assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
 
 
-def edits(thread):
-    return [
-        {k: v for k, v in c.kwargs.items() if k != "reason"} for c in thread.edit.await_args_list
-    ]
-
-
-async def test_summary_locks_then_closes_the_post_and_reopen_undoes_it(bot):
+async def test_summary_does_not_lock_or_archive_the_post(bot):
     thread = make_thread()
     await submit(bot, thread)
-    interaction = make_interaction(thread, admin=True)
-    order = []
-    send = thread.send.side_effect
-    thread.send.side_effect = lambda *a, **k: order.append("report") or send(*a, **k)
-    thread.edit.side_effect = lambda **k: order.append("lock" if "locked" in k else "close")
-    interaction.followup.send.side_effect = lambda *a, **k: order.append("reply")
+    await summarize(bot, thread)
+    thread.edit.assert_not_awaited()
 
-    await bot.summarize_mission(interaction)
-    assert order[-3:] == ["lock", "reply", "close"] and "report" in order[:-3]
-    assert edits(thread) == [{"locked": True}, {"archived": True}]
-
-    thread.edit.reset_mock(side_effect=True)
     reopened = make_interaction(thread, admin=True)
     await bot.reopen_mission(reopened)
     assert reply(reopened) == texts.REOPENED
-    assert edits(thread) == [{"locked": False, "archived": False}]
-
-
-async def test_post_is_closed_even_if_the_private_reply_fails(bot):
-    thread = make_thread()
-    await submit(bot, thread)
-    interaction = make_interaction(thread, admin=True)
-    interaction.followup.send.side_effect = http_error(discord.NotFound, 404)
-    with pytest.raises(discord.NotFound):
-        await bot.summarize_mission(interaction)
-    assert edits(thread)[-1] == {"archived": True}
-
-
-async def test_missing_manage_threads_still_posts_the_report(bot, db):
-    thread = make_thread()
-    await submit(bot, thread)
-    thread.edit.side_effect = http_error(discord.Forbidden, 403)
-    assert reply(await summarize(bot, thread)) == texts.SUMMARY_NOT_LOCKED
-    assert db.get_mission(1)["report_posted_at"]
-    assert edits(thread) == [{"locked": True}]  # no attempt to close it
-
-    reopened = make_interaction(thread, admin=True)
-    await bot.reopen_mission(reopened)
-    assert reply(reopened) == texts.REOPENED_STILL_LOCKED
-    assert db.get_mission(1)["status"] == "open"
-
-
-async def test_post_is_not_locked_when_the_report_fails(bot):
-    thread = make_thread()
-    await submit(bot, thread)
+    thread.edit.assert_not_awaited()
     thread.send.side_effect = http_error(discord.Forbidden, 403)
     await summarize(bot, thread)
     thread.edit.assert_not_awaited()
@@ -420,8 +397,8 @@ async def test_report_shows_how_many_comments_were_written(bot, db):
     add_legacy_comment(db, 1, 11, "Z dřívějšího formuláře")
     say(thread, "První")
     say(thread, "Druhý")
-    await summarize(bot, thread)
-    assert "Počet komentářů: 3" in sent_text(thread)
+    done = await summarize(bot, thread)
+    assert "Počet komentářů: 3" in ephemeral_text(done)
 
 
 async def test_comments_from_the_old_form_are_still_used(bot, db, monkeypatch):
@@ -438,12 +415,12 @@ async def test_comments_from_the_old_form_are_still_used(bot, db, monkeypatch):
     add_legacy_comment(db, 1, 10, "už zveřejněný", published=True)
     add_legacy_comment(db, 1, 11, "nezveřejněný", published=False)
     say(thread, "z vlákna")
-    await summarize(bot, thread)
+    done = await summarize(bot, thread)
     assert seen["comments"] == ["už zveřejněný", "nezveřejněný", "z vlákna"]
     # Only the one players cannot already read in a post is listed again.
-    listing = [e for e in sent_embeds(thread) if e.get("title") == texts.COMMENTS_TITLE]
+    listing = [e for e in ephemeral_embeds(done) if e.get("title") == texts.COMMENTS_TITLE]
     assert "nezveřejněný" in str(listing) and "už zveřejněný" not in str(listing)
-    assert "z vlákna" not in sent_text(thread)  # thread comments are not repeated
+    assert "z vlákna" not in ephemeral_text(done)  # thread comments are not repeated
 
 
 async def test_numbers_are_published_when_the_thread_cannot_be_read(bot, db, monkeypatch):
@@ -457,8 +434,9 @@ async def test_numbers_are_published_when_the_thread_cannot_be_read(bot, db, mon
         yield  # makes this an async generator, like thread.history()
 
     thread.history.side_effect = unreadable
-    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
-    text = sent_text(thread)
+    done = await summarize(bot, thread)
+    assert reply(done) == texts.SUMMARY_DONE
+    text = ephemeral_text(done)
     assert texts.COMMENTS_UNREADABLE in text and "8,0/10" in text
     call.assert_not_awaited()
     assert db.get_mission(1)["report_posted_at"]
@@ -515,8 +493,9 @@ async def test_numbers_are_published_when_ai_fails(bot, db, monkeypatch, error):
     thread = make_thread()
     await submit(bot, thread)
     say(thread, "Můj komentář")
-    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
-    text = sent_text(thread)
+    done = await summarize(bot, thread)
+    assert reply(done) == texts.SUMMARY_DONE
+    text = ephemeral_text(done)
     assert texts.AI_FAILED in text and "8,0/10" in text
     assert db.get_mission(1)["report_posted_at"]
 
@@ -528,9 +507,9 @@ async def test_unconfigured_ai_is_not_called(bot, monkeypatch):
     thread = make_thread()
     await submit(bot, thread)
     say(thread, "Komentář")
-    await summarize(bot, thread)
+    done = await summarize(bot, thread)
     call.assert_not_awaited()
-    assert texts.AI_FAILED in sent_text(thread)
+    assert texts.AI_FAILED in ephemeral_text(done)
 
 
 async def test_no_comments_skips_ai(bot, monkeypatch):
@@ -539,42 +518,48 @@ async def test_no_comments_skips_ai(bot, monkeypatch):
     thread = make_thread()
     await submit(bot, thread)
     say(thread, "   ")
-    await summarize(bot, thread)
+    done = await summarize(bot, thread)
     call.assert_not_awaited()
-    assert texts.NO_COMMENTS in sent_text(thread)
+    assert texts.NO_COMMENTS in ephemeral_text(done)
 
 
 async def test_single_comment_has_no_themes(bot):
     thread = make_thread()
     await submit(bot, thread)
     say(thread, "Jediný komentář")
-    await summarize(bot, thread)
-    assert texts.NO_THEMES in sent_text(thread)
+    done = await summarize(bot, thread)
+    assert texts.NO_THEMES in ephemeral_text(done)
 
 
 async def test_failed_post_can_be_retried(bot, db):
+    report_thread = make_thread(thread_id=900, parent_id=800, name="Admin AAR")
+    db.save_settings(GUILD_ID, FORUM_ID, manager_role_id=MANAGER_ROLE_ID, report_channel_id=900)
     thread = make_thread()
     await submit(bot, thread)
-    send = thread.send.side_effect
-    thread.send.side_effect = http_error(discord.Forbidden, 403)
-    assert reply(await summarize(bot, thread)) == texts.SUMMARY_POST_FAILED
+    send = report_thread.send.side_effect
+    report_thread.send.side_effect = http_error(discord.Forbidden, 403)
+    interaction = make_interaction(thread, admin=True)
+    interaction.guild.get_channel_or_thread.return_value = report_thread
+    await bot.summarize_mission(interaction)
+    assert reply(interaction) == texts.SUMMARY_POST_FAILED
     mission = db.get_mission(1)
     assert mission["status"] == "closed" and mission["report_posted_at"] is None
 
-    thread.send.side_effect = send
-    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
+    report_thread.send.side_effect = send
+    retry = make_interaction(thread, admin=True)
+    retry.guild.get_channel_or_thread.return_value = report_thread
+    await bot.summarize_mission(retry)
+    assert reply(retry) == texts.SUMMARY_SENT_TO_CHANNEL.format(channel=900)
 
 
-async def test_new_thread_gets_one_button_with_role_ping(bot, db):
-    db.save_settings(GUILD_ID, FORUM_ID, ping_role_id=42)
+async def test_new_thread_gets_one_button_without_pings(bot, db):
     thread = make_thread()
     await bot.on_thread_create(thread)
     await bot.on_thread_create(thread)
     thread.send.assert_awaited_once()
     call = thread.send.await_args
-    assert call.args[0].startswith("<@&42>")
-    assert [r.id for r in call.kwargs["allowed_mentions"].roles] == [42]
-    assert call.kwargs["allowed_mentions"].everyone is False
+    assert call.args[0] == texts.PROMPT
+    assert call.kwargs["allowed_mentions"].to_dict() == discord.AllowedMentions.none().to_dict()
 
 
 async def test_other_forums_are_ignored(bot, db):
@@ -622,8 +607,8 @@ async def test_single_author_multiple_messages_has_no_themes(bot):
     await submit(bot, thread)
     say(thread, "První zpráva", author_id=10)
     say(thread, "Druhá zpráva", author_id=10)
-    await summarize(bot, thread)
-    assert texts.NO_THEMES in sent_text(thread)
+    done = await summarize(bot, thread)
+    assert texts.NO_THEMES in ephemeral_text(done)
 
 
 async def test_setup_hook_continues_when_command_sync_fails(bot, monkeypatch):
@@ -642,9 +627,9 @@ async def test_publish_locks_are_cleaned_up_after_use(bot):
 async def test_aar_history_lists_recent_missions(bot, db):
     one = make_thread(thread_id=10, name="OP První")
     two = make_thread(thread_id=20, name="OP Druhá")
-    await submit(bot, one, user_id=1, design=6, enemies=6, tempo=6, performance=4)
+    await submit(bot, one, user_id=1, design=6, enemies=6, tempo=6, platoon_leader=6, performance=4)
     await summarize(bot, one)
-    await submit(bot, two, user_id=2, design=9, enemies=9, tempo=9, performance=8)
+    await submit(bot, two, user_id=2, design=9, enemies=9, tempo=9, platoon_leader=9, performance=8)
 
     interaction = make_interaction(MagicMock(spec=discord.TextChannel))
     await bot.show_history(interaction)
@@ -670,18 +655,16 @@ async def test_aar_history_handles_empty_and_unconfigured_server(bot, db):
 
 
 async def test_prompt_counter_counts_unique_raters_only(bot, db):
-    db.save_settings(GUILD_ID, FORUM_ID, ping_role_id=42)
     thread = make_thread()
     await bot.on_thread_create(thread)
     prompt_id = db.get_mission(1)["prompt_message_id"]
     assert prompt_id is not None
 
-    # First player submits: counter appears and keeps the role mention without re-pinging.
+    # First player submits: counter appears without mentioning anyone.
     await submit(bot, thread, user_id=10)
     prompt = thread.posts[prompt_id]
     assert prompt.edit.await_count == 1
     edit_call = prompt.edit.await_args
-    assert edit_call.kwargs["content"].startswith("<@&42>\n")
     assert "Počet hodnocení: **1**" in edit_call.kwargs["content"]
     assert edit_call.kwargs["allowed_mentions"].to_dict() == discord.AllowedMentions.none().to_dict()
 
@@ -709,10 +692,17 @@ async def test_prompt_counter_failure_does_not_fail_submission(bot, db):
 
 
 async def test_resummary_replaces_old_report_messages(bot, db):
+    report_thread = make_thread(thread_id=900, parent_id=800, name="Admin AAR")
+    db.save_settings(GUILD_ID, FORUM_ID, manager_role_id=MANAGER_ROLE_ID, report_channel_id=900)
     thread = make_thread()
     await submit(bot, thread, user_id=10)
     say(thread, "První komentář", author_id=10)
-    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
+
+    first = make_interaction(thread, admin=True)
+    first.guild.get_channel_or_thread.return_value = report_thread
+    await bot.summarize_mission(first)
+    assert reply(first) == texts.SUMMARY_SENT_TO_CHANNEL.format(channel=900)
+    assert thread.send.await_count == 1  # only the rating, never the summary
     first_report_ids = db.get_report_message_ids(1)
     assert len(first_report_ids) == 2  # statistics + analysis
 
@@ -721,28 +711,106 @@ async def test_resummary_replaces_old_report_messages(bot, db):
     assert db.get_report_message_ids(1) == first_report_ids
 
     # Simulate one old message already manually deleted; the other must still be deleted.
-    thread.get_partial_message(first_report_ids[0]).delete.side_effect = http_error(
+    report_thread.get_partial_message(first_report_ids[0]).delete.side_effect = http_error(
         discord.NotFound, 404
     )
     await submit(bot, thread, user_id=11)
-    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
+    second = make_interaction(thread, admin=True)
+    second.guild.get_channel_or_thread.return_value = report_thread
+    await bot.summarize_mission(second)
+    assert reply(second) == texts.SUMMARY_SENT_TO_CHANNEL.format(channel=900)
 
     for old_id in first_report_ids:
-        thread.posts[old_id].delete.assert_awaited_once()
+        report_thread.posts[old_id].delete.assert_awaited_once()
     second_report_ids = db.get_report_message_ids(1)
     assert len(second_report_ids) == 2
     assert set(second_report_ids).isdisjoint(first_report_ids)
 
 
 async def test_failed_resummary_keeps_old_report_messages(bot, db):
+    report_thread = make_thread(thread_id=900, parent_id=800, name="Admin AAR")
+    db.save_settings(GUILD_ID, FORUM_ID, manager_role_id=MANAGER_ROLE_ID, report_channel_id=900)
     thread = make_thread()
     await submit(bot, thread, user_id=10)
-    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
+    first = make_interaction(thread, admin=True)
+    first.guild.get_channel_or_thread.return_value = report_thread
+    await bot.summarize_mission(first)
+    assert reply(first) == texts.SUMMARY_SENT_TO_CHANNEL.format(channel=900)
     old_ids = db.get_report_message_ids(1)
     assert len(old_ids) == 2  # statistics + no-comments notice
 
     await bot.reopen_mission(make_interaction(thread, admin=True))
-    thread.send.side_effect = http_error(discord.Forbidden, 403)
-    assert reply(await summarize(bot, thread)) == texts.SUMMARY_POST_FAILED
-    assert all(msg_id not in thread.posts for msg_id in old_ids)
+    report_thread.send.side_effect = http_error(discord.Forbidden, 403)
+    failed = make_interaction(thread, admin=True)
+    failed.guild.get_channel_or_thread.return_value = report_thread
+    await bot.summarize_mission(failed)
+    assert reply(failed) == texts.SUMMARY_POST_FAILED
+    assert all(msg_id not in report_thread.posts for msg_id in old_ids)
     assert db.get_report_message_ids(1) == old_ids
+
+
+async def test_anonymous_comment_modal_posts_anonymously_and_stores_author(bot, db, monkeypatch):
+    seen = {}
+
+    async def spy(comments, **kwargs):
+        seen["comments"] = list(comments)
+        return ANALYSIS
+
+    monkeypatch.setattr(openrouter, "summarize", spy)
+    thread = make_thread()
+    await bot.on_thread_create(thread)
+    prompt_id = db.get_mission(1)["prompt_message_id"]
+
+    await submit(bot, thread, user_id=10)
+    prompt = thread.posts[prompt_id]
+    assert prompt.edit.await_count == 1
+
+    # Open comment modal and submit two comments from user 10, plus one from user 20.
+    opened = make_interaction(thread, user_id=10, name="Alice")
+    await bot.open_comment_form(opened)
+    modal = opened.response.send_modal.await_args.args[0]
+    modal.comment._value = "Skvělé velení čety"
+    comment_interaction = make_interaction(thread, user_id=10, name="Alice")
+    await modal.on_submit(comment_interaction)
+    assert reply(comment_interaction) == texts.COMMENT_SAVED
+
+    await bot.submit_comment(make_interaction(thread, user_id=10, name="Alice"), 1, "Druhý postřeh")
+    await bot.submit_comment(make_interaction(thread, user_id=20, name="Bob"), 1, "Dobré tempo")
+
+    # Comments do not increment the rating counter on the prompt.
+    assert prompt.edit.await_count == 1
+
+    # Public embeds are anonymous; database keeps real author names.
+    comment_posts = [e for e in sent_embeds(thread) if e.get("author", {}).get("name") == texts.ANONYMOUS_COMMENT]
+    assert len(comment_posts) == 3
+    assert "Alice" not in str(comment_posts) and "Bob" not in str(comment_posts)
+    stored = db.list_comments(1)
+    assert [(r["user_id"], r["user_name"], r["content"]) for r in stored] == [
+        (10, "Alice", "Skvělé velení čety"),
+        (10, "Alice", "Druhý postřeh"),
+        (20, "Bob", "Dobré tempo"),
+    ]
+
+    # Summary groups comments by anonymous author (2 players, not 3).
+    await summarize(bot, thread)
+    assert seen["comments"] == [
+        "Skvělé velení čety\n\nDruhý postřeh",
+        "Dobré tempo",
+    ]
+
+
+async def test_anonymous_comment_rejected_when_empty_or_closed(bot, db):
+    thread = make_thread()
+    await submit(bot, thread, user_id=10)
+    empty = make_interaction(thread, user_id=10)
+    await bot.submit_comment(empty, 1, "   ")
+    assert reply(empty) == texts.COMMENT_EMPTY
+
+    await summarize(bot, thread)
+    closed_open = make_interaction(thread, user_id=10)
+    await bot.open_comment_form(closed_open)
+    assert reply(closed_open) == texts.CLOSED
+
+    closed_submit = make_interaction(thread, user_id=10)
+    await bot.submit_comment(closed_submit, 1, "Pozdní komentář")
+    assert reply(closed_submit) == texts.CLOSED

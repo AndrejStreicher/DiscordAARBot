@@ -65,24 +65,26 @@ async def test_new_posts_are_ignored_until_set_up(fresh_bot, db):
 
 async def test_setup_saves_replaces_and_shows_settings(fresh_bot, db):
     first = admin()
-    await fresh_bot.configure(first, make_forum(), make_role(1), make_role(2))
+    report_thread = make_thread(thread_id=900, parent_id=800, name="Admin AAR")
+    await fresh_bot.configure(first, make_forum(), make_role(1), report_thread)
     message = reply(first)
     assert message.startswith(texts.SETUP_SAVED) and "Pozor" not in message
-    assert all(part in message for part in (f"<#{FORUM_ID}>", "<@&1>", "<@&2>"))
+    assert all(part in message for part in (f"<#{FORUM_ID}>", "<@&1>", "<#900>"))
 
     shown = admin()
     await fresh_bot.show_settings(shown)
-    assert "<@&1>" in reply(shown)
+    assert "<@&1>" in reply(shown) and "<#900>" in reply(shown)
 
-    # Running setup again replaces everything: omitted roles are cleared.
+    # Running setup again replaces everything: omitted options are cleared.
     again = admin()
     await fresh_bot.configure(again, make_forum(OTHER_FORUM))
     assert texts.ADMINS_ONLY in reply(again)
+    assert texts.REPORT_EPHEMERAL_ONLY in reply(again)
     settings = db.get_settings(GUILD_ID)
     assert (
         settings["forum_channel_id"],
         settings["manager_role_id"],
-        settings["ping_role_id"],
+        settings["report_channel_id"],
     ) == (OTHER_FORUM, None, None)
 
 
@@ -96,10 +98,9 @@ async def test_only_admins_change_or_see_settings(bot, db, method):
     assert db.get_settings(GUILD_ID)["forum_channel_id"] == FORUM_ID
 
 
-@pytest.mark.parametrize("which", ["manager", "ping"])
-async def test_everyone_role_is_refused(fresh_bot, db, which):
+async def test_everyone_role_is_refused(fresh_bot, db):
     interaction = admin()
-    await fresh_bot.configure(interaction, make_forum(), **{which: make_role(1, default=True)})
+    await fresh_bot.configure(interaction, make_forum(), manager=make_role(1, default=True))
     assert reply(interaction) == texts.EVERYONE_NOT_ALLOWED
     assert db.get_settings(GUILD_ID) is None
 
@@ -107,11 +108,10 @@ async def test_everyone_role_is_refused(fresh_bot, db, which):
 async def test_setup_warns_about_missing_permissions(fresh_bot, db):
     interaction = admin()
     forum = make_forum(permissions=discord.Permissions(view_channel=True))
-    await fresh_bot.configure(interaction, forum, ping=make_role(2, mentionable=False))
+    await fresh_bot.configure(interaction, forum)
     message = reply(interaction)
-    assert "Embed Links" in message and "Manage Threads" in message
+    assert "Embed Links" in message and "Read Message History" in message
     assert "View Channel" not in message
-    assert texts.PING_NOT_MENTIONABLE in message
     assert db.get_settings(GUILD_ID) is not None  # saved despite the warnings
 
 
@@ -126,10 +126,10 @@ async def test_reset_keeps_submissions(bot, db):
 
 
 async def test_servers_do_not_share_forums_or_roles(bot, db):
-    db.save_settings(OTHER_GUILD, OTHER_FORUM, OTHER_ROLE, ping_role_id=9)
+    db.save_settings(OTHER_GUILD, OTHER_FORUM, OTHER_ROLE)
     theirs = make_thread(2, parent_id=OTHER_FORUM, guild_id=OTHER_GUILD)
     await bot.on_thread_create(theirs)
-    assert theirs.send.await_args.args[0].startswith("<@&9>")
+    theirs.send.assert_awaited_once()
     ours = make_thread(1)
     await bot.on_thread_create(ours)
     assert "<@&" not in ours.send.await_args.args[0]

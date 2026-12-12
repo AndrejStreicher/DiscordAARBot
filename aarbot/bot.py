@@ -11,7 +11,7 @@ from discord import app_commands
 from . import openrouter, ratings, report, texts
 from .config import Config
 from .db import Database, SaveResult
-from .ui import RateView, RatingModal, reply_error
+from .ui import CommentModal, RateView, RatingModal, reply_error
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +28,6 @@ REQUIRED_PERMISSIONS = (
     ("send_messages_in_threads", "Send Messages in Threads"),
     ("embed_links", "Embed Links"),
     ("read_message_history", "Read Message History"),
-    ("manage_threads", "Manage Threads"),
 )
 
 
@@ -77,6 +76,7 @@ class AARBot(discord.Client):
     def _register_commands(self) -> None:
         for name, description, callback in (
             ("aar", texts.CMD_AAR, self.open_form),
+            ("aar-comment", texts.CMD_COMMENT, self.open_comment_form),
             ("aar-summary", texts.CMD_SUMMARY, self.summarize_mission),
             ("aar-reopen", texts.CMD_REOPEN, self.reopen_mission),
             ("aar-history", texts.CMD_HISTORY, self.show_history),
@@ -101,16 +101,18 @@ class AARBot(discord.Client):
 
     def _setup_command(self) -> app_commands.Command:
         @app_commands.describe(
-            forum=texts.OPTION_FORUM, manager=texts.OPTION_MANAGER, ping=texts.OPTION_PING
+            forum=texts.OPTION_FORUM,
+            manager=texts.OPTION_MANAGER,
+            report_channel=texts.OPTION_REPORT_CHANNEL,
         )
         @app_commands.default_permissions(administrator=True)
         async def run(
             interaction: discord.Interaction,
             forum: discord.ForumChannel,
             manager: discord.Role | None = None,
-            ping: discord.Role | None = None,
+            report_channel: discord.TextChannel | discord.Thread | None = None,
         ) -> None:
-            await self.configure(interaction, forum, manager, ping)
+            await self.configure(interaction, forum, manager, report_channel)
 
         return app_commands.Command(name="aar-setup", description=texts.CMD_SETUP, callback=run)
 
@@ -179,16 +181,6 @@ class AARBot(discord.Client):
             and user.get_role(role_id) is not None
         )
 
-    @staticmethod
-    async def _edit_thread(thread: discord.Thread, **changes: bool) -> bool:
-        """Lock or close a post. Needs the Manage Threads permission."""
-        try:
-            await thread.edit(**changes, reason="AAR")
-        except discord.HTTPException as error:
-            log.error("Could not change thread %s to %s: %s", thread.id, changes, error)
-            return False
-        return True
-
     def _register_mission(self, thread: discord.Thread):
         return self.db.ensure_mission(thread.id, thread.parent_id, thread.name)
 
@@ -204,24 +196,17 @@ class AARBot(discord.Client):
             return
         if self._register_mission(thread)["prompt_posted_at"]:
             return
-        await self.post_prompt(thread, settings["ping_role_id"])
+        await self.post_prompt(thread)
 
     @staticmethod
-    def _prompt_content(ping_role_id: int | None, rating_count: int = 0) -> str:
-        content = texts.PROMPT
-        if ping_role_id is not None:
-            content = f"<@&{ping_role_id}>\n{content}"
+    def _prompt_content(rating_count: int = 0) -> str:
         if rating_count > 0:
-            content = f"{content}\n\n{texts.PROMPT_RATING_COUNT.format(count=rating_count)}"
-        return content
+            return f"{texts.PROMPT}\n\n{texts.PROMPT_RATING_COUNT.format(count=rating_count)}"
+        return texts.PROMPT
 
-    async def post_prompt(
-        self, thread: discord.Thread, ping_role_id: int | None = None, sleep=asyncio.sleep
-    ) -> None:
-        content = self._prompt_content(ping_role_id)
+    async def post_prompt(self, thread: discord.Thread, sleep=asyncio.sleep) -> None:
+        content = self._prompt_content()
         mentions = discord.AllowedMentions.none()
-        if ping_role_id is not None:
-            mentions.roles = [discord.Object(id=ping_role_id)]
 
         for delay in (*PROMPT_RETRY_DELAYS, None):
             try:
@@ -241,9 +226,7 @@ class AARBot(discord.Client):
             mission = self.db.get_mission(thread.id)
             if mission is None or mission["prompt_message_id"] is None:
                 return
-            settings = self.db.get_settings(thread.guild.id)
-            ping_role_id = settings["ping_role_id"] if settings is not None else None
-            content = self._prompt_content(ping_role_id, self.db.count_submissions(thread.id))
+            content = self._prompt_content(self.db.count_submissions(thread.id))
             try:
                 await thread.get_partial_message(mission["prompt_message_id"]).edit(
                     content=content, allowed_mentions=discord.AllowedMentions.none()
@@ -263,6 +246,45 @@ class AARBot(discord.Client):
             return
         existing = self.db.get_submission(thread.id, interaction.user.id)
         await interaction.response.send_modal(RatingModal(self, thread.id, existing))
+
+    async def open_comment_form(self, interaction: discord.Interaction) -> None:
+        context = await self._mission_context(interaction)
+        if context is None:
+            return
+        thread, _ = context
+        if self._register_mission(thread)["status"] != "open":
+            await self._tell(interaction, texts.CLOSED)
+            return
+        await interaction.response.send_modal(CommentModal(self, thread.id))
+
+    # Submitting a comment
+
+    async def submit_comment(
+        self,
+        interaction: discord.Interaction,
+        thread_id: int,
+        content: str,
+    ) -> None:
+        """Store an anonymous comment (with author in DB) and post it anonymously."""
+        text = content.strip()
+        if not text:
+            await self._tell(interaction, texts.COMMENT_EMPTY)
+            return
+        user = interaction.user
+        comment_id = self.db.save_comment(thread_id, user.id, user.display_name, text)
+        if comment_id is None:
+            await self._tell(interaction, texts.CLOSED)
+            return
+        log.info("Anonymous comment saved in thread %s", thread_id)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            sent = await interaction.channel.send(embed=report.anonymous_comment_embed(text))
+        except discord.HTTPException as error:
+            log.error("Could not post anonymous comment in thread %s: %s", thread_id, error)
+            await interaction.followup.send(texts.COMMENT_SAVED_NOT_POSTED, ephemeral=True)
+            return
+        self.db.mark_comment_published(comment_id, sent.id)
+        await interaction.followup.send(texts.COMMENT_SAVED, ephemeral=True)
 
     # Submitting the form
 
@@ -293,7 +315,7 @@ class AARBot(discord.Client):
         """Create the user's public post, or edit it if there already is one."""
         async with self._keyed_lock(self._publishing, (thread.id, user.id)):
             submission = self.db.get_submission(thread.id, user.id)
-            embed = report.submission_embed(submission, user.display_avatar.url)
+            embed = report.submission_embed(submission)
             message_id = submission["message_id"]
             try:
                 if message_id is not None:
@@ -337,63 +359,98 @@ class AARBot(discord.Client):
             self.db.close_mission(thread.id)
             submissions = self.db.list_submissions(thread.id)
             await interaction.response.defer(ephemeral=True, thinking=True)
-            thread_comments: list[str] = []
+            stored_comments = self.db.list_comments(thread.id)
+            thread_comments_by_author: dict[int, list[str]] = {}
             unreadable = False
             try:
-                thread_comments = await self._thread_comments(thread)
+                thread_comments_by_author = await self._thread_comments_by_author(thread)
             except discord.HTTPException as error:
                 log.error("Could not read the comments in thread %s: %s", thread.id, error)
                 unreadable = True
+            grouped_comments = self._merge_comments(stored_comments, thread_comments_by_author)
             embeds = await self.build_report(
-                thread.name, submissions, thread_comments, comments_unreadable=unreadable
+                thread.name, submissions, grouped_comments, comments_unreadable=unreadable
             )
-            old_report_ids = self.db.get_report_message_ids(thread.id)
-            new_report_ids: list[int] = []
-            try:
-                for embed in embeds:
-                    new_report_ids.append((await thread.send(embed=embed)).id)
-            except discord.HTTPException as error:
-                log.error("Could not post the report in thread %s: %s", thread.id, error)
-                await interaction.followup.send(texts.SUMMARY_POST_FAILED, ephemeral=True)
-                return
-            await self._delete_messages(thread, old_report_ids)
-            self.db.mark_report_posted(thread.id, new_report_ids)
-            log.info("Report posted in thread %s", thread.id)
-            locked = await self._edit_thread(thread, locked=True)
-            result = texts.SUMMARY_DONE if locked else texts.SUMMARY_NOT_LOCKED
-            try:
-                await interaction.followup.send(result, ephemeral=True)
-            finally:
-                # Closed last: replying inside an already closed post can fail.
-                if locked:
-                    await self._edit_thread(thread, archived=True)
+            old_channel_id, old_report_ids = self.db.get_report_target(thread.id)
+            report_channel_id = settings["report_channel_id"]
+            if report_channel_id is not None:
+                target = await self._resolve_channel(interaction.guild, report_channel_id)
+                if target is None:
+                    log.error("Configured report channel %s not found", report_channel_id)
+                    await interaction.followup.send(texts.SUMMARY_POST_FAILED, ephemeral=True)
+                    return
+                new_report_ids: list[int] = []
+                try:
+                    for embed in embeds:
+                        new_report_ids.append((await target.send(embed=embed)).id)
+                except discord.HTTPException as error:
+                    log.error("Could not post the report in channel %s: %s", target.id, error)
+                    await interaction.followup.send(texts.SUMMARY_POST_FAILED, ephemeral=True)
+                    return
+                if old_report_ids:
+                    old_target = (
+                        target
+                        if old_channel_id in (None, target.id)
+                        else await self._resolve_channel(interaction.guild, old_channel_id)
+                    )
+                    if old_target is not None:
+                        await self._delete_messages(old_target, old_report_ids)
+                self.db.mark_report_posted(thread.id, new_report_ids, target.id)
+                log.info("Report for thread %s posted in channel %s", thread.id, target.id)
+                await interaction.followup.send(
+                    texts.SUMMARY_SENT_TO_CHANNEL.format(channel=target.id), ephemeral=True
+                )
+            else:
+                try:
+                    for embed in embeds:
+                        await interaction.followup.send(embed=embed, ephemeral=True)
+                except discord.HTTPException as error:
+                    log.error("Could not send ephemeral report for thread %s: %s", thread.id, error)
+                    await interaction.followup.send(texts.SUMMARY_POST_FAILED, ephemeral=True)
+                    return
+                if old_report_ids and old_channel_id is not None:
+                    old_target = await self._resolve_channel(interaction.guild, old_channel_id)
+                    if old_target is not None:
+                        await self._delete_messages(old_target, old_report_ids)
+                self.db.mark_report_posted(thread.id)
+                log.info("Ephemeral report sent for thread %s", thread.id)
+                await interaction.followup.send(texts.SUMMARY_DONE, ephemeral=True)
         finally:
             self._summarizing.discard(thread.id)
 
+    async def _resolve_channel(
+        self, guild: discord.Guild, channel_id: int
+    ) -> discord.TextChannel | discord.Thread | None:
+        channel = guild.get_channel_or_thread(channel_id)
+        if channel is not None:
+            return channel
+        try:
+            fetched = await self.fetch_channel(channel_id)
+        except discord.HTTPException as error:
+            log.warning("Could not fetch channel %s: %s", channel_id, error)
+            return None
+        return fetched if isinstance(fetched, (discord.TextChannel, discord.Thread)) else None
+
     @staticmethod
-    async def _delete_messages(thread: discord.Thread, message_ids: Sequence[int]) -> None:
+    async def _delete_messages(
+        channel: discord.TextChannel | discord.Thread, message_ids: Sequence[int]
+    ) -> None:
         for message_id in message_ids:
             try:
-                await thread.get_partial_message(message_id).delete()
+                await channel.get_partial_message(message_id).delete()
             except discord.NotFound:
                 pass
             except discord.HTTPException as error:
                 log.warning(
-                    "Could not delete old report message %s in thread %s: %s",
+                    "Could not delete old report message %s in channel %s: %s",
                     message_id,
-                    thread.id,
+                    channel.id,
                     error,
                 )
 
     @staticmethod
-    async def _thread_comments(thread: discord.Thread) -> list[str]:
-        """What players wrote in the thread, grouped per anonymous author.
-
-        The first post is the mission author's description, and bots (including
-        this one, which posts the ratings) are not players giving feedback.
-        Grouping messages by author keeps one player writing several messages
-        from being counted as multiple players in the AI analysis.
-        """
+    async def _thread_comments_by_author(thread: discord.Thread) -> dict[int, list[str]]:
+        """What players wrote directly in the thread, grouped by author ID."""
         by_author: dict[int, list[str]] = {}
         async for message in thread.history(limit=None, oldest_first=True):
             if message.author.bot or message.id == thread.id:
@@ -402,6 +459,18 @@ class AARBot(discord.Client):
                 continue
             if text := message.content.strip():
                 by_author.setdefault(message.author.id, []).append(text)
+        return by_author
+
+    @staticmethod
+    def _merge_comments(
+        stored_comments: Sequence, thread_comments_by_author: dict[int, list[str]]
+    ) -> list[str]:
+        """Combine anonymous DB comments and thread messages per anonymous author."""
+        by_author: dict[int, list[str]] = {}
+        for row in stored_comments:
+            by_author.setdefault(row["user_id"], []).append(row["content"])
+        for author_id, parts in thread_comments_by_author.items():
+            by_author.setdefault(author_id, []).extend(parts)
         return ["\n\n".join(parts) for parts in by_author.values()]
 
     async def build_report(
@@ -463,8 +532,7 @@ class AARBot(discord.Client):
             await self._tell(interaction, texts.NOT_CLOSED)
             return
         log.info("Thread %s reopened", thread.id)
-        unlocked = await self._edit_thread(thread, locked=False, archived=False)
-        await self._tell(interaction, texts.REOPENED if unlocked else texts.REOPENED_STILL_LOCKED)
+        await self._tell(interaction, texts.REOPENED)
 
     # /aar-history
 
@@ -497,44 +565,42 @@ class AARBot(discord.Client):
         interaction: discord.Interaction,
         forum: discord.ForumChannel,
         manager: discord.Role | None = None,
-        ping: discord.Role | None = None,
+        report_channel: discord.TextChannel | discord.Thread | None = None,
     ) -> None:
         if not await self._require_admin(interaction):
             return
-        if any(role is not None and role.is_default() for role in (manager, ping)):
+        if manager is not None and manager.is_default():
             await self._tell(interaction, texts.EVERYONE_NOT_ALLOWED)
             return
         self.db.save_settings(
             interaction.guild_id,
             forum.id,
             manager.id if manager else None,
-            ping.id if ping else None,
+            report_channel.id if report_channel else None,
         )
         log.info("Server %s set up with forum %s", interaction.guild_id, forum.id)
         lines = [texts.SETUP_SAVED, self._describe_settings(interaction.guild_id)]
-        lines.extend(self._setup_warnings(interaction.guild.me, forum, ping))
+        lines.extend(self._setup_warnings(interaction.guild.me, forum))
         await self._tell(interaction, "\n".join(lines))
 
     @staticmethod
-    def _setup_warnings(
-        me: discord.Member, forum: discord.ForumChannel, ping: discord.Role | None
-    ) -> list[str]:
+    def _setup_warnings(me: discord.Member, forum: discord.ForumChannel) -> list[str]:
         granted = forum.permissions_for(me)
         missing = [name for flag, name in REQUIRED_PERMISSIONS if not getattr(granted, flag)]
-        warnings = []
         if missing:
-            warnings.append(texts.MISSING_PERMISSIONS.format(permissions=", ".join(missing)))
-        if ping is not None and not (ping.mentionable or granted.mention_everyone):
-            warnings.append(texts.PING_NOT_MENTIONABLE)
-        return warnings
+            return [texts.MISSING_PERMISSIONS.format(permissions=", ".join(missing))]
+        return []
 
     def _describe_settings(self, guild_id: int) -> str:
         settings = self.db.get_settings(guild_id)
-        manager, ping = settings["manager_role_id"], settings["ping_role_id"]
+        manager = settings["manager_role_id"]
+        report_channel = settings["report_channel_id"]
         return texts.SETTINGS.format(
             forum=settings["forum_channel_id"],
             manager=f"<@&{manager}>" if manager else texts.ADMINS_ONLY,
-            ping=f"<@&{ping}>" if ping else texts.NO_ROLE,
+            report_channel=(
+                f"<#{report_channel}>" if report_channel else texts.REPORT_EPHEMERAL_ONLY
+            ),
         )
 
     async def show_settings(self, interaction: discord.Interaction) -> None:

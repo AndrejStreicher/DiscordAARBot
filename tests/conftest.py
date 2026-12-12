@@ -13,8 +13,14 @@ FORUM_ID = 100
 MANAGER_ROLE_ID = 555
 
 
-def ratings(design=8, enemies=7, tempo=9, performance=5):
-    return {"design": design, "enemies": enemies, "tempo": tempo, "performance": performance}
+def ratings(design=8, enemies=7, tempo=9, performance=5, platoon_leader=8):
+    return {
+        "design": design,
+        "enemies": enemies,
+        "tempo": tempo,
+        "platoon_leader": platoon_leader,
+        "performance": performance,
+    }
 
 
 @pytest.fixture

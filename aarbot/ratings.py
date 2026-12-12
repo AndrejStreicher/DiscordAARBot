@@ -13,11 +13,12 @@ class Category:
     in_overall: bool
 
 
-# A Discord popup holds five fields: these four leave one free.
+# A Discord popup holds five fields: these five use all available slots.
 CATEGORIES = (
     Category("design", "Design mise", "Briefing, cíle, příběh, atmosféra", True),
     Category("enemies", "Nepřátelé", "Počty, rozmístění, chování, náročnost", True),
     Category("tempo", "Tempo", "Poměr akce, přesunů a čekání", True),
+    Category("platoon_leader", "Velitel čety", "Vedení, komunikace, rozhodování, organizace", True),
     # Performance depends heavily on hardware and server, so it is reported
     # separately and left out of the overall score.
     Category("performance", "Výkon", "FPS, desync, bugy", False),
@@ -47,17 +48,26 @@ def calculate(submissions: Sequence[Mapping]) -> Statistics:
     if count == 0:
         raise ValueError("cannot calculate statistics without submissions")
 
-    totals = {c.key: sum(s[c.key] for s in submissions) for c in CATEGORIES}
-    averages = {key: _average(total, count) for key, total in totals.items()}
-    scored = [c for c in CATEGORIES if c.in_overall]
-    overall = _average(sum(totals[c.key] for c in scored), count * len(scored))
+    totals: dict[str, int] = {}
+    counts: dict[str, int] = {}
+    averages: dict[str, Decimal] = {}
+    for c in CATEGORIES:
+        values = [s[c.key] for s in submissions if s[c.key] is not None]
+        if values:
+            totals[c.key] = sum(values)
+            counts[c.key] = len(values)
+            averages[c.key] = _average(totals[c.key], counts[c.key])
 
+    scored = [c for c in CATEGORIES if c.in_overall and c.key in totals]
+    overall = _average(sum(totals[c.key] for c in scored), sum(counts[c.key] for c in scored))
+
+    present = [c for c in CATEGORIES if c.key in averages]
     best = max(averages.values())
     worst = min(averages.values())
     if best == worst:
         highest, lowest = [], []
     else:
-        highest = [c for c in CATEGORIES if averages[c.key] == best]
-        lowest = [c for c in CATEGORIES if averages[c.key] == worst]
+        highest = [c for c in present if averages[c.key] == best]
+        lowest = [c for c in present if averages[c.key] == worst]
 
     return Statistics(count, averages, overall, highest, lowest)

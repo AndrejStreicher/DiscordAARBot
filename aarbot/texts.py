@@ -2,15 +2,16 @@
 
 # Commands
 CMD_AAR = "Ohodnotit tuto misi"
-CMD_SUMMARY = "Uzavřít hodnocení, zveřejnit report a uzamknout příspěvek"
-CMD_REOPEN = "Znovu otevřít hodnocení mise a odemknout příspěvek"
+CMD_COMMENT = "Napsat anonymní komentář k této misi"
+CMD_SUMMARY = "Uzavřít hodnocení mise a zobrazit report (jen pro správce)"
+CMD_REOPEN = "Znovu otevřít hodnocení mise"
 CMD_HISTORY = "Zobrazit přehled hodnocení posledních misí"
-CMD_SETUP = "Nastavit bota na tomto serveru (nevyplněné role se zruší)"
+CMD_SETUP = "Nastavit bota na tomto serveru (nevyplněné volby se zruší)"
 CMD_SETTINGS = "Zobrazit nastavení bota na tomto serveru"
 CMD_RESET = "Smazat nastavení bota na tomto serveru"
 OPTION_FORUM = "Fórum, kde každý příspěvek je jedna mise"
 OPTION_MANAGER = "Role, která smí uzavírat hodnocení (správci serveru smí vždy)"
-OPTION_PING = "Role, která se označí u nové mise"
+OPTION_REPORT_CHANNEL = "Soukromý kanál nebo vlákno pro reporty (jinak jen soukromá odpověď)"
 
 # Server setup
 NOT_SET_UP = (
@@ -18,40 +19,48 @@ NOT_SET_UP = (
     "aby spustil `/aar-setup`."
 )
 SETUP_SAVED = "Nastavení je uložené."
-SETTINGS = "Fórum: <#{forum}>\nRole pro správu: {manager}\nRole k označení: {ping}"
+SETTINGS = (
+    "Fórum: <#{forum}>\nRole pro správu: {manager}\n"
+    "Kanál pro reporty: {report_channel}"
+)
 ADMINS_ONLY = "žádná (jen správci serveru)"
-NO_ROLE = "žádná"
+REPORT_EPHEMERAL_ONLY = "žádný (jen soukromá odpověď správci)"
 SETTINGS_CLEARED = "Nastavení je smazané. Uložená hodnocení zůstala zachovaná."
 EVERYONE_NOT_ALLOWED = "Roli @everyone použít nelze, vyberte jinou roli."
 MISSING_PERMISSIONS = "Pozor, botovi ve fóru chybí oprávnění: {permissions}."
-PING_NOT_MENTIONABLE = (
-    "Pozor, roli k označení bot nemůže zmínit. Povolte zmiňování v nastavení role, "
-    "nebo dejte botovi oprávnění zmiňovat všechny role."
-)
 
 # Prompt posted in every new mission thread
 PROMPT = (
     "**Jaká byla mise?** Ohodnoťte ji, zabere to jen chvilku. Funguje i příkaz `/aar`.\n"
-    "Vaše hodnocení se zveřejní v tomto vlákně pod vaším jménem. Dokud je hodnocení "
-    "otevřené, můžete ho změnit.\n"
-    "Komentáře napište sem do vlákna jako obyčejné zprávy. Můžete jich napsat kolik "
-    "chcete a každý se započítá do rozboru mise."
+    "Vaše hodnocení i komentáře přes tlačítka se ve vlákně zveřejní **anonymně**. "
+    "Dokud je hodnocení otevřené, můžete ho změnit.\n"
+    "Písemnou zpětnou vazbu napište tlačítkem níže nebo příkazem `/aar-comment` — "
+    "můžete poslat i více komentářů a všechny se započítají do rozboru mise."
 )
 PROMPT_RATING_COUNT = "Počet hodnocení: **{count}**"
 RATE_BUTTON = "Ohodnotit misi"
+COMMENT_BUTTON = "Napsat komentář"
 
-# Form
+# Forms
 FORM_TITLE = "Hodnocení mise"
 RATING_PLACEHOLDER = "Vyberte 1–10 (10 = nejlepší)"
 RATING_WORST = "1 – velmi špatné"
 RATING_BEST = "10 – výborné"
+COMMENT_FORM_TITLE = "Anonymní komentář k misi"
+COMMENT_FIELD_LABEL = "Komentář"
+COMMENT_PLACEHOLDER = "Napište, co se povedlo, co zlepšit nebo co jste zažili..."
 
 # Replies visible only to the user
-SAVED = "Díky, hodnocení je zveřejněné ve vlákně."
+SAVED = "Díky, hodnocení je anonymně zveřejněné ve vlákně."
 UPDATED = "Hodnocení je upravené."
 SAVED_NOT_POSTED = (
     "Hodnocení je uložené, ale nepodařilo se ho zveřejnit ve vlákně. Zkuste ho odeslat znovu."
 )
+COMMENT_SAVED = "Díky, komentář je anonymně zveřejněný ve vlákně."
+COMMENT_SAVED_NOT_POSTED = (
+    "Komentář je uložený do rozboru, ale nepodařilo se ho zveřejnit ve vlákně."
+)
+COMMENT_EMPTY = "Komentář nesmí být prázdný."
 WRONG_PLACE = "Tento příkaz funguje jen v příspěvku ve fóru určeném pro hodnocení misí."
 CLOSED = "Hodnocení této mise je už uzavřené."
 NOT_ALLOWED = "Na tohle nemáte oprávnění."
@@ -60,20 +69,13 @@ ALREADY_SUMMARIZED = (
     "Report už byl zveřejněn. Pokud ho chcete vytvořit znovu, použijte nejdřív `/aar-reopen`."
 )
 SUMMARY_RUNNING = "Report se právě vytváří, počkejte prosím."
-SUMMARY_DONE = "Report je zveřejněný a příspěvek uzavřený a uzamčený."
-SUMMARY_NOT_LOCKED = (
-    "Report je zveřejněný a hodnocení uzavřené, ale příspěvek se nepodařilo uzamknout. "
-    "Dejte botovi oprávnění Manage Threads, nebo příspěvek uzamkněte ručně."
-)
+SUMMARY_DONE = "Hodnocení mise je uzavřené. Report vidíte jen vy."
+SUMMARY_SENT_TO_CHANNEL = "Hodnocení mise je uzavřené a report byl odeslán do <#{channel}>."
 SUMMARY_POST_FAILED = (
     "Hodnocení je uzavřené, ale report se nepodařilo celý odeslat. "
     "Zkontrolujte oprávnění bota a spusťte `/aar-summary` znovu."
 )
-REOPENED = "Hodnocení je znovu otevřené a příspěvek odemčený. Uložené odpovědi zůstaly zachované."
-REOPENED_STILL_LOCKED = (
-    "Hodnocení je znovu otevřené, ale příspěvek se nepodařilo odemknout. "
-    "Dejte botovi oprávnění Manage Threads, nebo příspěvek odemkněte ručně."
-)
+REOPENED = "Hodnocení je znovu otevřené. Uložené odpovědi zůstaly zachované."
 NOT_CLOSED = "Hodnocení této mise není uzavřené."
 UNEXPECTED_ERROR = "Něco se pokazilo. Zkuste to prosím znovu."
 
@@ -107,6 +109,8 @@ COMMENTS_UNREADABLE = (
 )
 
 COMMENTS_TITLE = "Další komentáře hráčů"
+ANONYMOUS_RATING = "Anonymní hodnocení"
+ANONYMOUS_COMMENT = "Anonymní komentář"
 CONTINUED = "(pokračování)"
 
 # History

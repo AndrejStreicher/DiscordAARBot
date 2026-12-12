@@ -88,14 +88,21 @@ def _text_embeds(title: str, blocks: Sequence[str]) -> list[discord.Embed]:
 
 
 def submission_embed(submission: Mapping, avatar_url: str | None = None) -> discord.Embed:
-    """One player's rating, as posted publicly in the mission thread."""
+    """One player's rating, posted anonymously in the mission thread."""
     comment = submission["comment"]
     embed = discord.Embed(description=_safe(comment) if comment else None, colour=COLOUR)
-    # The author line is plain text in Discord, so the name needs no escaping.
-    embed.set_author(name=submission["user_name"], icon_url=avatar_url)
+    embed.set_author(name=texts.ANONYMOUS_RATING)
     for category in CATEGORIES:
         value = submission[category.key]
-        embed.add_field(name=category.label, value=f"**{value}/10**")
+        if value is not None:
+            embed.add_field(name=category.label, value=f"**{value}/10**")
+    return embed
+
+
+def anonymous_comment_embed(content: str) -> discord.Embed:
+    """One player's comment, posted anonymously in the mission thread."""
+    embed = discord.Embed(description=_safe(content), colour=COLOUR)
+    embed.set_author(name=texts.ANONYMOUS_COMMENT)
     return embed
 
 
@@ -113,10 +120,14 @@ def statistics_embed(
     )
     embed.add_field(
         name=texts.AVERAGES,
-        value="\n".join(f"{c.label}: **{_score(stats.averages[c.key])}**" for c in CATEGORIES),
+        value="\n".join(
+            f"{c.label}: **{_score(stats.averages[c.key])}**"
+            for c in CATEGORIES
+            if c.key in stats.averages
+        ),
         inline=False,
     )
-    scored = ", ".join(c.label for c in CATEGORIES if c.in_overall)
+    scored = ", ".join(c.label for c in CATEGORIES if c.in_overall and c.key in stats.averages)
     embed.add_field(
         name=texts.OVERALL_SCORE,
         value=f"**{_score(stats.overall)}**\n{texts.OVERALL_NOTE.format(categories=scored)}",
@@ -148,9 +159,9 @@ def notice_embed(message: str) -> discord.Embed:
 
 
 def comment_embeds(submissions: Sequence[Mapping]) -> list[discord.Embed]:
-    """Comments that players cannot already read in their own posts."""
+    """Comments that players cannot already read in their own posts, anonymised."""
     blocks = [
-        f"**{_safe(s['user_name'])}**\n{_safe(s['comment'])}"
+        _safe(s["comment"])
         for s in submissions
         if s["comment"] and not s["published"]
     ]
