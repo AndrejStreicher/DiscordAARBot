@@ -90,3 +90,20 @@ def test_ensure_mission_updates_title_but_not_status(db):
 
 def test_submission_without_a_mission_is_refused(db):
     assert db.save_submission(99, 10, "A", ratings()) is SaveResult.CLOSED
+
+
+def test_list_recent_missions_orders_newest_first_and_skips_empty(db):
+    db.ensure_mission(10, 100, "OP Empty")
+    db.ensure_mission(20, 100, "OP First")
+    db.save_submission(20, 1, "Alice", ratings())
+    db.ensure_mission(30, 200, "OP Other Forum")
+    db.save_submission(30, 1, "Alice", ratings())
+    db.ensure_mission(40, 100, "OP Latest")
+    db.save_submission(40, 2, "Bob", ratings())
+
+    recent = db.list_recent_missions(100)
+    assert [m["thread_id"] for m in recent] == [40, 20]
+
+
+def test_busy_timeout_is_configured(db):
+    assert db._conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000

@@ -5,7 +5,9 @@ having no ``await`` inside a method means two interactions can never interleave
 halfway through a check-then-write.
 """
 
+import json
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -32,14 +34,16 @@ CREATE TABLE IF NOT EXISTS guild_settings (
 );
 
 CREATE TABLE IF NOT EXISTS missions (
-    thread_id        INTEGER PRIMARY KEY,
-    channel_id       INTEGER NOT NULL,
-    title            TEXT NOT NULL,
-    status           TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
-    created_at       TEXT NOT NULL,
-    closed_at        TEXT,
-    report_posted_at TEXT,
-    prompt_posted_at TEXT
+    thread_id          INTEGER PRIMARY KEY,
+    channel_id         INTEGER NOT NULL,
+    title              TEXT NOT NULL,
+    status             TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+    created_at         TEXT NOT NULL,
+    closed_at          TEXT,
+    report_posted_at   TEXT,
+    prompt_posted_at   TEXT,
+    prompt_message_id  INTEGER,
+    report_message_ids TEXT
 );
 
 CREATE TABLE IF NOT EXISTS submissions (
@@ -61,6 +65,8 @@ CREATE TABLE IF NOT EXISTS submissions (
 ADDED_COLUMNS = (
     ("submissions", "message_id", "INTEGER"),
     ("submissions", "published", "INTEGER NOT NULL DEFAULT 0"),
+    ("missions", "prompt_message_id", "INTEGER"),
+    ("missions", "report_message_ids", "TEXT"),
 )
 
 
@@ -82,6 +88,7 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.execute("PRAGMA busy_timeout = 5000")
         self._conn.executescript(SCHEMA)
         self._add_missing_columns()
 
@@ -146,6 +153,16 @@ class Database:
             "SELECT * FROM missions WHERE thread_id = ?", (thread_id,)
         ).fetchone()
 
+    def list_recent_missions(self, channel_id: int, limit: int = 15) -> list[sqlite3.Row]:
+        """Return the most recent missions in a forum that have at least one rating."""
+        return self._conn.execute(
+            "SELECT * FROM missions "
+            "WHERE channel_id = ? "
+            "AND EXISTS (SELECT 1 FROM submissions s WHERE s.thread_id = missions.thread_id) "
+            "ORDER BY thread_id DESC LIMIT ?",
+            (channel_id, limit),
+        ).fetchall()
+
     def close_mission(self, thread_id: int) -> None:
         """Stop accepting submissions. Keeps the first closure timestamp."""
         with self._conn:
@@ -165,18 +182,27 @@ class Database:
             )
         return cursor.rowcount == 1
 
-    def mark_report_posted(self, thread_id: int) -> None:
+    def mark_report_posted(self, thread_id: int, message_ids: Sequence[int] = ()) -> None:
+        encoded = json.dumps(list(message_ids)) if message_ids else None
         with self._conn:
             self._conn.execute(
-                "UPDATE missions SET report_posted_at = ? WHERE thread_id = ?",
-                (_now(), thread_id),
+                "UPDATE missions SET report_posted_at = ?, report_message_ids = ? "
+                "WHERE thread_id = ?",
+                (_now(), encoded, thread_id),
             )
 
-    def mark_prompt_posted(self, thread_id: int) -> None:
+    def get_report_message_ids(self, thread_id: int) -> list[int]:
+        mission = self.get_mission(thread_id)
+        if mission is None or not mission["report_message_ids"]:
+            return []
+        return list(json.loads(mission["report_message_ids"]))
+
+    def mark_prompt_posted(self, thread_id: int, message_id: int | None = None) -> None:
         with self._conn:
             self._conn.execute(
-                "UPDATE missions SET prompt_posted_at = ? WHERE thread_id = ?",
-                (_now(), thread_id),
+                "UPDATE missions SET prompt_posted_at = ?, prompt_message_id = ? "
+                "WHERE thread_id = ?",
+                (_now(), message_id, thread_id),
             )
 
     # Submissions
@@ -235,3 +261,8 @@ class Database:
         return self._conn.execute(
             "SELECT * FROM submissions WHERE thread_id = ? ORDER BY id", (thread_id,)
         ).fetchall()
+
+    def count_submissions(self, thread_id: int) -> int:
+        return self._conn.execute(
+            "SELECT COUNT(*) FROM submissions WHERE thread_id = ?", (thread_id,)
+        ).fetchone()[0]

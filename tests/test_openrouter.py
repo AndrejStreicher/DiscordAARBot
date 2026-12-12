@@ -126,6 +126,16 @@ async def test_malformed_responses(factory):
         await FakeAPI(factory).summarize()
 
 
+async def test_invalid_model_json_is_retried():
+    api = FakeAPI(
+        lambda: completion("not json"),
+        lambda: completion(json.dumps(GOOD)),
+    )
+    analysis = await api.summarize()
+    assert analysis.overall == "Spíše spokojení."
+    assert len(api.requests) == 2
+
+
 async def test_timeout():
     async def slow():
         await asyncio.sleep(0.5)

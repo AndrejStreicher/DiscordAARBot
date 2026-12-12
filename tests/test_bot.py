@@ -90,6 +90,7 @@ def test_commands_and_intents(bot):
     payloads = {c.name: c.to_dict(bot.tree) for c in bot.tree.get_commands()}
     assert sorted(payloads) == [
         "aar",
+        "aar-history",
         "aar-reopen",
         "aar-reset",
         "aar-settings",
@@ -594,3 +595,154 @@ async def test_prompt_waits_for_the_starter_message(bot, db):
     await bot.post_prompt(thread, sleep=sleep)
     assert thread.send.await_count == 3 and sleep.await_count == 2
     assert db.get_mission(1)["prompt_posted_at"]
+
+
+async def test_thread_comments_are_grouped_by_anonymous_author(bot, monkeypatch):
+    seen = {}
+
+    async def spy(comments, **kwargs):
+        seen["comments"] = list(comments)
+        return ANALYSIS
+
+    monkeypatch.setattr(openrouter, "summarize", spy)
+    thread = make_thread()
+    await submit(bot, thread)
+    say(thread, "První zpráva", author_id=10)
+    say(thread, "Druhá zpráva od jiného hráče", author_id=20)
+    say(thread, "Dodatek od prvního", author_id=10)
+    await summarize(bot, thread)
+    assert seen["comments"] == [
+        "První zpráva\n\nDodatek od prvního",
+        "Druhá zpráva od jiného hráče",
+    ]
+
+
+async def test_single_author_multiple_messages_has_no_themes(bot):
+    thread = make_thread()
+    await submit(bot, thread)
+    say(thread, "První zpráva", author_id=10)
+    say(thread, "Druhá zpráva", author_id=10)
+    await summarize(bot, thread)
+    assert texts.NO_THEMES in sent_text(thread)
+
+
+async def test_setup_hook_continues_when_command_sync_fails(bot, monkeypatch):
+    monkeypatch.setattr(bot, "add_view", MagicMock())
+    monkeypatch.setattr(bot.tree, "sync", AsyncMock(side_effect=http_error(discord.HTTPException, 503)))
+    await bot.setup_hook()
+    bot.add_view.assert_called_once()
+
+
+async def test_publish_locks_are_cleaned_up_after_use(bot):
+    thread = make_thread()
+    await submit(bot, thread, user_id=10)
+    assert bot._publishing == {}
+
+
+async def test_aar_history_lists_recent_missions(bot, db):
+    one = make_thread(thread_id=10, name="OP První")
+    two = make_thread(thread_id=20, name="OP Druhá")
+    await submit(bot, one, user_id=1, design=6, enemies=6, tempo=6, performance=4)
+    await summarize(bot, one)
+    await submit(bot, two, user_id=2, design=9, enemies=9, tempo=9, performance=8)
+
+    interaction = make_interaction(MagicMock(spec=discord.TextChannel))
+    await bot.show_history(interaction)
+    call = interaction.response.send_message.await_args
+    assert call.kwargs["ephemeral"] is True
+    embed = call.kwargs["embed"]
+    assert embed.title == texts.HISTORY_TITLE
+    assert "OP Druhá" in embed.description and "9,0/10" in embed.description
+    assert texts.HISTORY_OPEN in embed.description
+    assert "OP První" in embed.description and "6,0/10" in embed.description
+    assert embed.description.index("OP Druhá") < embed.description.index("OP První")
+
+
+async def test_aar_history_handles_empty_and_unconfigured_server(bot, db):
+    interaction = make_interaction(MagicMock(spec=discord.TextChannel))
+    await bot.show_history(interaction)
+    embed = interaction.response.send_message.await_args.kwargs["embed"]
+    assert embed.description == texts.NO_HISTORY
+
+    unconfigured = make_interaction(MagicMock(spec=discord.TextChannel), guild_id=9999)
+    await bot.show_history(unconfigured)
+    assert reply(unconfigured) == texts.NOT_SET_UP
+
+
+async def test_prompt_counter_counts_unique_raters_only(bot, db):
+    db.save_settings(GUILD_ID, FORUM_ID, ping_role_id=42)
+    thread = make_thread()
+    await bot.on_thread_create(thread)
+    prompt_id = db.get_mission(1)["prompt_message_id"]
+    assert prompt_id is not None
+
+    # First player submits: counter appears and keeps the role mention without re-pinging.
+    await submit(bot, thread, user_id=10)
+    prompt = thread.posts[prompt_id]
+    assert prompt.edit.await_count == 1
+    edit_call = prompt.edit.await_args
+    assert edit_call.kwargs["content"].startswith("<@&42>\n")
+    assert "Počet hodnocení: **1**" in edit_call.kwargs["content"]
+    assert edit_call.kwargs["allowed_mentions"].to_dict() == discord.AllowedMentions.none().to_dict()
+
+    # Same player updates their rating and posts comments: counter must not increase or re-edit.
+    await submit(bot, thread, user_id=10, design=10)
+    say(thread, "Super mise", author_id=10)
+    say(thread, "Ještě jeden komentář", author_id=10)
+    assert prompt.edit.await_count == 1
+
+    # Second distinct player submits: counter increments to 2.
+    await submit(bot, thread, user_id=20)
+    assert prompt.edit.await_count == 2
+    assert "Počet hodnocení: **2**" in prompt.edit.await_args.kwargs["content"]
+    assert bot._prompt_updating == {}
+
+
+async def test_prompt_counter_failure_does_not_fail_submission(bot, db):
+    thread = make_thread()
+    await bot.on_thread_create(thread)
+    prompt_id = db.get_mission(1)["prompt_message_id"]
+    thread.get_partial_message(prompt_id).edit.side_effect = http_error(discord.NotFound, 404)
+
+    interaction = await submit(bot, thread, user_id=10)
+    assert reply(interaction) == texts.SAVED
+
+
+async def test_resummary_replaces_old_report_messages(bot, db):
+    thread = make_thread()
+    await submit(bot, thread, user_id=10)
+    say(thread, "První komentář", author_id=10)
+    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
+    first_report_ids = db.get_report_message_ids(1)
+    assert len(first_report_ids) == 2  # statistics + analysis
+
+    # Reopen keeps old report IDs until a new report replaces them.
+    await bot.reopen_mission(make_interaction(thread, admin=True))
+    assert db.get_report_message_ids(1) == first_report_ids
+
+    # Simulate one old message already manually deleted; the other must still be deleted.
+    thread.get_partial_message(first_report_ids[0]).delete.side_effect = http_error(
+        discord.NotFound, 404
+    )
+    await submit(bot, thread, user_id=11)
+    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
+
+    for old_id in first_report_ids:
+        thread.posts[old_id].delete.assert_awaited_once()
+    second_report_ids = db.get_report_message_ids(1)
+    assert len(second_report_ids) == 2
+    assert set(second_report_ids).isdisjoint(first_report_ids)
+
+
+async def test_failed_resummary_keeps_old_report_messages(bot, db):
+    thread = make_thread()
+    await submit(bot, thread, user_id=10)
+    assert reply(await summarize(bot, thread)) == texts.SUMMARY_DONE
+    old_ids = db.get_report_message_ids(1)
+    assert len(old_ids) == 2  # statistics + no-comments notice
+
+    await bot.reopen_mission(make_interaction(thread, admin=True))
+    thread.send.side_effect = http_error(discord.Forbidden, 403)
+    assert reply(await summarize(bot, thread)) == texts.SUMMARY_POST_FAILED
+    assert all(msg_id not in thread.posts for msg_id in old_ids)
+    assert db.get_report_message_ids(1) == old_ids

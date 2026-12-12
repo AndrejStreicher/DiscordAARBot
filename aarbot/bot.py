@@ -1,8 +1,8 @@
 """The Discord client: slash commands, thread prompts and report publishing."""
 
 import asyncio
+from contextlib import asynccontextmanager
 import logging
-from collections import defaultdict
 from collections.abc import Sequence
 
 import discord
@@ -51,16 +51,35 @@ class AARBot(discord.Client):
         # Threads whose report is being built right now. Empty after a restart,
         # so an interrupted summary can simply be run again.
         self._summarizing: set[int] = set()
-        # One lock per (thread, user), so quick resubmissions cannot post twice.
-        self._publishing: defaultdict[tuple[int, int], asyncio.Lock] = defaultdict(asyncio.Lock)
+        # Per-key locks with active waiter counts so finished entries are evicted.
+        self._publishing: dict[tuple[int, int], tuple[asyncio.Lock, int]] = {}
+        self._prompt_updating: dict[int, tuple[asyncio.Lock, int]] = {}
         self._removed_server_commands = False
         self._register_commands()
+
+    @staticmethod
+    @asynccontextmanager
+    async def _keyed_lock(locks: dict, key):
+        lock, waiters = locks.get(key, (None, 0))
+        if lock is None:
+            lock = asyncio.Lock()
+        locks[key] = (lock, waiters + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            _, remaining = locks[key]
+            if remaining == 1:
+                del locks[key]
+            else:
+                locks[key] = (lock, remaining - 1)
 
     def _register_commands(self) -> None:
         for name, description, callback in (
             ("aar", texts.CMD_AAR, self.open_form),
             ("aar-summary", texts.CMD_SUMMARY, self.summarize_mission),
             ("aar-reopen", texts.CMD_REOPEN, self.reopen_mission),
+            ("aar-history", texts.CMD_HISTORY, self.show_history),
         ):
             self.tree.add_command(self._command(name, description, callback))
         for name, description, callback in (
@@ -98,8 +117,12 @@ class AARBot(discord.Client):
     async def setup_hook(self) -> None:
         self.add_view(RateView(self))
         # Global commands reach every server the bot is in, including new ones.
-        synced = await self.tree.sync()
-        log.info("Synced %d slash commands", len(synced))
+        try:
+            synced = await self.tree.sync()
+        except discord.HTTPException as error:
+            log.warning("Could not sync slash commands on startup: %s", error)
+        else:
+            log.info("Synced %d slash commands", len(synced))
 
     async def on_ready(self) -> None:
         log.info(
@@ -183,26 +206,50 @@ class AARBot(discord.Client):
             return
         await self.post_prompt(thread, settings["ping_role_id"])
 
+    @staticmethod
+    def _prompt_content(ping_role_id: int | None, rating_count: int = 0) -> str:
+        content = texts.PROMPT
+        if ping_role_id is not None:
+            content = f"<@&{ping_role_id}>\n{content}"
+        if rating_count > 0:
+            content = f"{content}\n\n{texts.PROMPT_RATING_COUNT.format(count=rating_count)}"
+        return content
+
     async def post_prompt(
         self, thread: discord.Thread, ping_role_id: int | None = None, sleep=asyncio.sleep
     ) -> None:
-        content = texts.PROMPT
+        content = self._prompt_content(ping_role_id)
         mentions = discord.AllowedMentions.none()
         if ping_role_id is not None:
-            content = f"<@&{ping_role_id}>\n{content}"
             mentions.roles = [discord.Object(id=ping_role_id)]
 
         for delay in (*PROMPT_RETRY_DELAYS, None):
             try:
-                await thread.send(content, view=RateView(self), allowed_mentions=mentions)
+                sent = await thread.send(content, view=RateView(self), allowed_mentions=mentions)
             except discord.HTTPException as error:
                 if error.code == _STARTER_MESSAGE_MISSING and delay is not None:
                     await sleep(delay)
                     continue
                 log.error("Could not post the rating button in thread %s: %s", thread.id, error)
                 return
-            self.db.mark_prompt_posted(thread.id)
+            self.db.mark_prompt_posted(thread.id, sent.id if sent is not None else None)
             return
+
+    async def _update_prompt_count(self, thread: discord.Thread) -> None:
+        """Refresh the unique-player rating count on the thread's prompt message."""
+        async with self._keyed_lock(self._prompt_updating, thread.id):
+            mission = self.db.get_mission(thread.id)
+            if mission is None or mission["prompt_message_id"] is None:
+                return
+            settings = self.db.get_settings(thread.guild.id)
+            ping_role_id = settings["ping_role_id"] if settings is not None else None
+            content = self._prompt_content(ping_role_id, self.db.count_submissions(thread.id))
+            try:
+                await thread.get_partial_message(mission["prompt_message_id"]).edit(
+                    content=content, allowed_mentions=discord.AllowedMentions.none()
+                )
+            except discord.HTTPException as error:
+                log.warning("Could not update rating count in thread %s: %s", thread.id, error)
 
     # /aar and the button
 
@@ -238,11 +285,13 @@ class AARBot(discord.Client):
             message = texts.SAVED if result is SaveResult.CREATED else texts.UPDATED
         else:
             message = texts.SAVED_NOT_POSTED
+        if result is SaveResult.CREATED:
+            await self._update_prompt_count(interaction.channel)
         await interaction.followup.send(message, ephemeral=True)
 
     async def _publish_submission(self, thread: discord.Thread, user: discord.Member) -> bool:
         """Create the user's public post, or edit it if there already is one."""
-        async with self._publishing[thread.id, user.id]:
+        async with self._keyed_lock(self._publishing, (thread.id, user.id)):
             submission = self.db.get_submission(thread.id, user.id)
             embed = report.submission_embed(submission, user.display_avatar.url)
             message_id = submission["message_id"]
@@ -298,14 +347,17 @@ class AARBot(discord.Client):
             embeds = await self.build_report(
                 thread.name, submissions, thread_comments, comments_unreadable=unreadable
             )
+            old_report_ids = self.db.get_report_message_ids(thread.id)
+            new_report_ids: list[int] = []
             try:
                 for embed in embeds:
-                    await thread.send(embed=embed)
+                    new_report_ids.append((await thread.send(embed=embed)).id)
             except discord.HTTPException as error:
                 log.error("Could not post the report in thread %s: %s", thread.id, error)
                 await interaction.followup.send(texts.SUMMARY_POST_FAILED, ephemeral=True)
                 return
-            self.db.mark_report_posted(thread.id)
+            await self._delete_messages(thread, old_report_ids)
+            self.db.mark_report_posted(thread.id, new_report_ids)
             log.info("Report posted in thread %s", thread.id)
             locked = await self._edit_thread(thread, locked=True)
             result = texts.SUMMARY_DONE if locked else texts.SUMMARY_NOT_LOCKED
@@ -319,21 +371,38 @@ class AARBot(discord.Client):
             self._summarizing.discard(thread.id)
 
     @staticmethod
+    async def _delete_messages(thread: discord.Thread, message_ids: Sequence[int]) -> None:
+        for message_id in message_ids:
+            try:
+                await thread.get_partial_message(message_id).delete()
+            except discord.NotFound:
+                pass
+            except discord.HTTPException as error:
+                log.warning(
+                    "Could not delete old report message %s in thread %s: %s",
+                    message_id,
+                    thread.id,
+                    error,
+                )
+
+    @staticmethod
     async def _thread_comments(thread: discord.Thread) -> list[str]:
-        """What players wrote in the thread, oldest first.
+        """What players wrote in the thread, grouped per anonymous author.
 
         The first post is the mission author's description, and bots (including
         this one, which posts the ratings) are not players giving feedback.
+        Grouping messages by author keeps one player writing several messages
+        from being counted as multiple players in the AI analysis.
         """
-        comments = []
+        by_author: dict[int, list[str]] = {}
         async for message in thread.history(limit=None, oldest_first=True):
             if message.author.bot or message.id == thread.id:
                 continue
             if message.type not in _COMMENT_MESSAGE_TYPES:
                 continue
             if text := message.content.strip():
-                comments.append(text)
-        return comments
+                by_author.setdefault(message.author.id, []).append(text)
+        return ["\n\n".join(parts) for parts in by_author.values()]
 
     async def build_report(
         self,
@@ -396,6 +465,22 @@ class AARBot(discord.Client):
         log.info("Thread %s reopened", thread.id)
         unlocked = await self._edit_thread(thread, locked=False, archived=False)
         await self._tell(interaction, texts.REOPENED if unlocked else texts.REOPENED_STILL_LOCKED)
+
+    # /aar-history
+
+    async def show_history(self, interaction: discord.Interaction) -> None:
+        settings = self.db.get_settings(interaction.guild_id)
+        if settings is None:
+            await self._tell(interaction, texts.NOT_SET_UP)
+            return
+        missions = self.db.list_recent_missions(settings["forum_channel_id"])
+        entries = [
+            (mission, ratings.calculate(self.db.list_submissions(mission["thread_id"])))
+            for mission in missions
+        ]
+        await interaction.response.send_message(
+            embed=report.history_embed(entries), ephemeral=True
+        )
 
     # /aar-setup, /aar-settings, /aar-reset
 

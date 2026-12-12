@@ -50,9 +50,9 @@ def make_thread(thread_id=1, parent_id=FORUM_ID, name="OP Test", guild_id=GUILD_
     thread.name = name
     message_ids = count(thread_id * 1000)
     thread.send = AsyncMock(side_effect=lambda *a, **k: MagicMock(id=next(message_ids)))
-    posts = {}  # message id -> partial message, to inspect edits
+    posts = {}  # message id -> partial message, to inspect edits and deletes
     thread.get_partial_message = MagicMock(
-        side_effect=lambda i: posts.setdefault(i, MagicMock(edit=AsyncMock()))
+        side_effect=lambda i: posts.setdefault(i, MagicMock(edit=AsyncMock(), delete=AsyncMock()))
     )
     thread.posts = posts
     thread.edit = AsyncMock()
@@ -70,12 +70,15 @@ def make_thread(thread_id=1, parent_id=FORUM_ID, name="OP Test", guild_id=GUILD_
     return thread
 
 
-def make_message(message_id, content, *, bot=False, kind=discord.MessageType.default):
+def make_message(
+    message_id, content, *, bot=False, kind=discord.MessageType.default, author_id=None
+):
     message = MagicMock(spec=discord.Message)
     message.id = message_id
     message.content = content
     message.type = kind
     message.author = MagicMock(spec=discord.Member)
+    message.author.id = message_id if author_id is None else author_id
     message.author.bot = bot
     return message
 

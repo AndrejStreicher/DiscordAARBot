@@ -4,6 +4,7 @@
 CMD_AAR = "Ohodnotit tuto misi"
 CMD_SUMMARY = "Uzavřít hodnocení, zveřejnit report a uzamknout příspěvek"
 CMD_REOPEN = "Znovu otevřít hodnocení mise a odemknout příspěvek"
+CMD_HISTORY = "Zobrazit přehled hodnocení posledních misí"
 CMD_SETUP = "Nastavit bota na tomto serveru (nevyplněné role se zruší)"
 CMD_SETTINGS = "Zobrazit nastavení bota na tomto serveru"
 CMD_RESET = "Smazat nastavení bota na tomto serveru"
@@ -36,6 +37,7 @@ PROMPT = (
     "Komentáře napište sem do vlákna jako obyčejné zprávy. Můžete jich napsat kolik "
     "chcete a každý se započítá do rozboru mise."
 )
+PROMPT_RATING_COUNT = "Počet hodnocení: **{count}**"
 RATE_BUTTON = "Ohodnotit misi"
 
 # Form
@@ -106,3 +108,8 @@ COMMENTS_UNREADABLE = (
 
 COMMENTS_TITLE = "Další komentáře hráčů"
 CONTINUED = "(pokračování)"
+
+# History
+HISTORY_TITLE = "Historie hodnocení misí"
+NO_HISTORY = "Zatím nebyla hodnocena žádná mise."
+HISTORY_OPEN = "otevřeno"

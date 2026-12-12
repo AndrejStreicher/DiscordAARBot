@@ -155,3 +155,21 @@ def comment_embeds(submissions: Sequence[Mapping]) -> list[discord.Embed]:
         if s["comment"] and not s["published"]
     ]
     return _text_embeds(texts.COMMENTS_TITLE, blocks)
+
+
+def history_embed(entries: Sequence[tuple[Mapping, Statistics]]) -> discord.Embed:
+    """Overview of recent missions with their overall and performance scores."""
+    if not entries:
+        return discord.Embed(title=texts.HISTORY_TITLE, description=texts.NO_HISTORY, colour=COLOUR)
+    lines = []
+    for mission, stats in entries:
+        perf = stats.averages.get("performance")
+        details = [f"Výkon {_score(perf)}"] if perf is not None else []
+        details.append(f"{stats.participants} hodnocení")
+        if mission["status"] == "open":
+            details.append(f"*{texts.HISTORY_OPEN}*")
+        lines.append(
+            f"• **{_safe(mission['title'])}** — **{_score(stats.overall)}** ({' · '.join(details)})"
+        )
+    description = "\n".join(lines)[:DESCRIPTION_LIMIT]
+    return discord.Embed(title=texts.HISTORY_TITLE, description=description, colour=COLOUR)
