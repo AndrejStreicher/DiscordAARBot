@@ -58,6 +58,11 @@ in
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
 
+      # Window must exceed RestartSec * startLimitBurst so a crash loop trips
+      # the limit instead of burning through Discord's 1000-identifies/day cap.
+      startLimitIntervalSec = 600;
+      startLimitBurst = 5;
+
       environment = { DATABASE_PATH = "${stateDir}/aar.sqlite3"; } // cfg.settings;
 
       serviceConfig = {
@@ -65,6 +70,8 @@ in
         EnvironmentFile = cfg.environmentFile;
         Restart = "on-failure";
         RestartSec = 30;
+        # EX_CONFIG (78): stop immediately on missing config, bad token, or missing intents.
+        RestartPreventExitStatus = 78;
 
         DynamicUser = true;
         StateDirectory = "aarbot";
